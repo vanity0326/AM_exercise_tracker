@@ -146,7 +146,7 @@ function migrateRoutineTemplates() {
   const keys = new Set([...DAYS.filter(d => d.loggable).map(d => d.id), ...DAYS.filter(d => d.loggable).map(d => finisherKey(d.id)), ...Object.keys(library)]);
   let libraryChanged = false, logsChanged = false;
   for (const key of keys) {
-    if (isRoutineArchived(key)) continue;
+    if (isRoutineArchived(key) || isRoutineDeleted(key)) continue;
     if (Array.isArray(library[key]) && library[key].length) continue;
     const candidates = Object.entries(logs).filter(([, day]) => Array.isArray(day?.lists?.[key]) && day.lists[key].length).sort((a,b) => a[0].localeCompare(b[0]));
     if (candidates.length) {
@@ -908,6 +908,9 @@ function isRoutineArchived(key) {
   // Version 90 archive records readable during migration.
   return Array.isArray(marker) || marker?.status === "archived";
 }
+function isRoutineDeleted(key) {
+  return library[archivedRoutineKey(key)]?.status === "deleted";
+}
 function archivedRoutineItems(key) {
   const marker = library[archivedRoutineKey(key)];
   return Array.isArray(marker) ? marker : (marker?.status === "archived" && Array.isArray(marker.items) ? marker.items : []);
@@ -915,9 +918,9 @@ function archivedRoutineItems(key) {
 function archiveRoutine(key) {
   // Archive every saved routine key, including custom day types and standalone
   // finishers (for example commute_finisher), not only the default day types.
-  if (!key || !Array.isArray(library[key]) || isRoutineArchived(key)) return;
+  if (!key || isRoutineArchived(key) || isRoutineDeleted(key)) return;
   if (!confirm(`Archive ${listLabel(key)}? Existing workout history will be preserved. This routine will no longer be available for new plans.`)) return;
-  const items = library[key].map(x => structuredClone(x));
+  const items = (Array.isArray(library[key]) ? library[key] : []).map(x => structuredClone(x));
   library[archivedRoutineKey(key)] = { status:"archived", items, archivedAt:new Date().toISOString() };
   // Keep an explicit empty active template as a tombstone so sync and legacy
   // migrations cannot recreate an archived routine from old dated snapshots.
@@ -937,6 +940,17 @@ function restoreRoutine(key) {
   library[archived] = { status:"restored", restoredAt:new Date().toISOString() };
   saveLibrary(library); render();
 }
+function deleteRoutine(key) {
+  if (!key || isRoutineDeleted(key)) return;
+  const count = Array.isArray(library[key]) ? library[key].length : archivedRoutineItems(key).length;
+  if (!confirm(`Permanently delete ${listLabel(key)} (${count} exercise${count === 1 ? "" : "s"})? Existing workout history will be preserved. This routine can no longer be restored.`)) return;
+  delete library[key];
+  library[archivedRoutineKey(key)] = { status:"deleted", deletedAt:new Date().toISOString() };
+  const available = allRoutineListKeys().filter(k => k !== key);
+  if (state.routineBuilderListKey === key) state.routineBuilderListKey = available[0] || "upper";
+  saveLibrary(library);
+  render();
+}
 function allRoutineListKeys() {
   const keys = new Set();
   dayDesignations.filter(day => day.loggable).forEach(day => { keys.add(day.id); keys.add(finisherKey(day.id)); });
@@ -946,7 +960,7 @@ function allRoutineListKeys() {
     if (key.startsWith("__archived_routine__") || !Array.isArray(value)) return;
     keys.add(key);
   });
-  return [...keys].filter(key => !isRoutineArchived(key));
+  return [...keys].filter(key => !isRoutineArchived(key) && !isRoutineDeleted(key));
 }
 function renderRoutines() {
   const wrap = el(`<main class="routines-page"><h2>Routine Builder</h2><p class="field-hint">Build reusable exercise lists for each day type and finisher. Changes here update the saved routine for future workouts. In Log, you can still change an individual day without changing its routine.</p><div class="routine-library-access"><button type="button" class="btn-primary" id="open-exercise-bank">Browse full Exercise Bank</button><span class="field-hint">Available here even when no workout is planned.</span></div><div class="form-row"><label for="routine-builder-list">Routine to build</label><select id="routine-builder-list"></select></div><div id="routine-builder-summary"></div><div class="modal-actions"><button class="btn-primary" id="routine-builder-add">+ Add exercise</button><button class="btn-secondary" id="routine-builder-group">🔗 Create Superset</button></div><div id="routine-builder-items"></div></main>`);
@@ -963,13 +977,14 @@ function renderRoutines() {
   selector.onchange = () => { state.routineBuilderListKey = selector.value; render(); };
   const listKey = state.routineBuilderListKey;
   const items = wrap.querySelector("#routine-builder-items");
-  const archiveActions = el(`<div class="modal-actions"><button type="button" class="btn-secondary" id="archive-routine">Archive this routine</button></div>`);
-  archiveActions.querySelector("button").onclick = () => archiveRoutine(listKey);
+  const archiveActions = el(`<div class="modal-actions"><button type="button" class="btn-secondary" id="archive-routine">Archive this routine</button><button type="button" class="btn-secondary" id="delete-routine">Delete this routine</button></div>`);
+  archiveActions.querySelector("#archive-routine").onclick = () => archiveRoutine(listKey);
+  archiveActions.querySelector("#delete-routine").onclick = () => deleteRoutine(listKey);
   wrap.querySelector("#routine-builder-summary").appendChild(archiveActions);
   const archivedKeys = Object.keys(library).filter(k=>k.startsWith("__archived_routine__") && isRoutineArchived(k.replace("__archived_routine__","")));
   const archivedPanel = el(`<section class="coach-card" style="margin-top:18px"><h3>Archived Routines</h3><p class="field-hint">Archived routines are kept here and are unavailable for new plans until restored. Existing workout history is unchanged.</p><div class="archived-routine-list"></div></section>`);
   const archivedList = archivedPanel.querySelector(".archived-routine-list");
-  archivedKeys.forEach(archivedKey=>{ const key=archivedKey.replace("__archived_routine__",""); const row=el(`<article class="coach-rec"><strong></strong><span></span><button type="button" class="btn-secondary">Restore</button></article>`); row.querySelector("strong").textContent=listLabel(key); row.querySelector("span").textContent=`${archivedRoutineItems(key).length} exercises`; row.querySelector("button").onclick=()=>restoreRoutine(key); archivedList.appendChild(row); });
+  archivedKeys.forEach(archivedKey=>{ const key=archivedKey.replace("__archived_routine__",""); const row=el(`<article class="coach-rec"><strong></strong><span></span><button type="button" class="btn-secondary">Restore</button></article>`); row.querySelector("strong").textContent=listLabel(key); row.querySelector("span").textContent=`${archivedRoutineItems(key).length} exercises`; row.querySelector("button").onclick=()=>restoreRoutine(key); const del=el(`<button type="button" class="btn-secondary">Delete permanently</button>`); del.onclick=()=>deleteRoutine(key); row.appendChild(del); archivedList.appendChild(row); });
   if (!archivedKeys.length) archivedList.appendChild(el(`<p class="field-hint">No archived routines.</p>`));
   wrap.appendChild(archivedPanel);
   const list = Array.isArray(library[listKey]) ? library[listKey] : [];

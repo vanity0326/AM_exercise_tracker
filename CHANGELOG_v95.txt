@@ -1,0 +1,9 @@
+Version 95 — recovery and cache isolation
+
+- Corrected the stale Version 90 asset query strings in the HTML entry point.
+- Bumped the service-worker cache namespace and every cached app asset to Version 95.
+- Ensures browsers install the Version 95 app scripts/styles instead of reusing the stale Version 90 cache.
+- No localStorage keys, workout data, or backup formats are deleted or migrated by this release.
+- This is intended to address the stale-app loading regression affecting History, Progress, and Coach.
+
+Validation: asset-reference and service-worker cache checks; ZIP integrity. Interactive browser verification remains necessary.

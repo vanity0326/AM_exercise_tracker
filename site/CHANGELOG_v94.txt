@@ -1,0 +1,10 @@
+Version 94 — Routine archive and permanent deletion
+
+- Archiving no longer requires a routine exercise array to exist; empty routines can be archived.
+- Empty routines receive an explicit archived marker and can be restored as empty routines.
+- Added permanent deletion for active and archived routines, including routines with zero or one exercise.
+- Permanent deletion uses an explicit deleted marker so legacy routine migration does not recreate the deleted routine.
+- Permanent deletion preserves completed workout history; it removes the reusable routine template only.
+- Added regression coverage for empty routine archive/restore and zero-/one-exercise deletion.
+
+Validation: JavaScript syntax check and routine regression test passed; ZIP integrity checked. Interactive browser testing not performed.

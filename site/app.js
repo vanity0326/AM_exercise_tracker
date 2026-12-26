@@ -1,5 +1,5 @@
 // ---------- Data ----------
-const APP_VERSION = "v89";
+const APP_VERSION = "v90";
 // Day "type" is now something you assign per date from the Log tab,
 // not a fixed weekly rotation. Every loggable day works identically — its
 // own exercise list, bank-integrated add/edit, circuits, and an optional
@@ -898,11 +898,29 @@ function renderTabs() {
   return wrap;
 }
 
+function archivedRoutineKey(key) { return `__archived_routine__${key}`; }
+function isRoutineArchived(key) { return Array.isArray(library[archivedRoutineKey(key)]); }
+function archiveRoutine(key) {
+  if (!Array.isArray(library[key])) return;
+  if (!confirm(`Archive ${listLabel(key)}? Existing workout history will be preserved. This routine will no longer be available for new plans.`)) return;
+  library[archivedRoutineKey(key)] = library[key].map(x => ({...x}));
+  delete library[key];
+  if (state.routineBuilderListKey === key) state.routineBuilderListKey = dayDesignations.find(d=>d.loggable&&!isRoutineArchived(d.id))?.id || "upper";
+  saveLibrary(library); render();
+}
+function restoreRoutine(key) {
+  const archived = archivedRoutineKey(key);
+  if (!Array.isArray(library[archived])) return;
+  if (Array.isArray(library[key]) && library[key].length && !confirm(`A current ${listLabel(key)} already exists. Replace it with the archived routine?`)) return;
+  library[key] = library[archived].map(x => ({...x}));
+  delete library[archived];
+  saveLibrary(library); render();
+}
 function renderRoutines() {
   const wrap = el(`<main class="routines-page"><h2>Routine Builder</h2><p class="field-hint">Build reusable exercise lists for each day type and finisher. Changes here update the saved routine for future workouts. In Log, you can still change an individual day without changing its routine.</p><div class="routine-library-access"><button type="button" class="btn-primary" id="open-exercise-bank">Browse full Exercise Bank</button><span class="field-hint">Available here even when no workout is planned.</span></div><div class="form-row"><label for="routine-builder-list">Routine to build</label><select id="routine-builder-list"></select></div><div id="routine-builder-summary"></div><div class="modal-actions"><button class="btn-primary" id="routine-builder-add">+ Add exercise</button><button class="btn-secondary" id="routine-builder-group">🔗 Create Superset</button></div><div id="routine-builder-items"></div></main>`);
   wrap.querySelector("#open-exercise-bank").onclick = () => openBankManagerModal();
   const selector = wrap.querySelector("#routine-builder-list");
-  const listKeys = dayDesignations.filter(day => day.loggable).flatMap(day => [day.id, finisherKey(day.id)]);
+  const listKeys = dayDesignations.filter(day => day.loggable && !isRoutineArchived(day.id)).flatMap(day => [day.id, finisherKey(day.id)]);
   if (!listKeys.includes(state.routineBuilderListKey)) state.routineBuilderListKey = listKeys[0] || "upper";
   listKeys.forEach(key => {
     const base = key.replace(/_finisher$/, "");
@@ -913,6 +931,15 @@ function renderRoutines() {
   selector.onchange = () => { state.routineBuilderListKey = selector.value; render(); };
   const listKey = state.routineBuilderListKey;
   const items = wrap.querySelector("#routine-builder-items");
+  const archiveActions = el(`<div class="modal-actions"><button type="button" class="btn-secondary" id="archive-routine">Archive this routine</button></div>`);
+  archiveActions.querySelector("button").onclick = () => archiveRoutine(listKey);
+  wrap.querySelector("#routine-builder-summary").appendChild(archiveActions);
+  const archivedKeys = Object.keys(library).filter(k=>k.startsWith("__archived_routine__"));
+  const archivedPanel = el(`<section class="coach-card" style="margin-top:18px"><h3>Archived Routines</h3><p class="field-hint">Archived routines are kept here and are unavailable for new plans until restored. Existing workout history is unchanged.</p><div class="archived-routine-list"></div></section>`);
+  const archivedList = archivedPanel.querySelector(".archived-routine-list");
+  archivedKeys.forEach(archivedKey=>{ const key=archivedKey.replace("__archived_routine__",""); const row=el(`<article class="coach-rec"><strong></strong><span></span><button type="button" class="btn-secondary">Restore</button></article>`); row.querySelector("strong").textContent=listLabel(key); row.querySelector("span").textContent=`${library[archivedKey].length} exercises`; row.querySelector("button").onclick=()=>restoreRoutine(key); archivedList.appendChild(row); });
+  if (!archivedKeys.length) archivedList.appendChild(el(`<p class="field-hint">No archived routines.</p>`));
+  wrap.appendChild(archivedPanel);
   const list = Array.isArray(library[listKey]) ? library[listKey] : [];
   const baseLabel = dayDesignationLabel(listKey.replace(/_finisher$/, ""));
   wrap.querySelector("#routine-builder-summary").appendChild(el(`<div class="routine-save-notice"><strong>${safeText(baseLabel)} ${listKey.endsWith("_finisher") ? "finisher" : "routine"} · ${list.length} exercise${list.length === 1 ? "" : "s"}</strong><p>These are the exercises in this saved reusable list. Use Edit on a row to modify an exercise; Add exercise is only for new items. Log can use a different list for an individual date.</p></div>`));
@@ -943,9 +970,12 @@ function weekPrimaryOptions() {
     ["run", `Marathon run (${dayDesignationLabel(marathonDesignationId())})`], ["rest", dayDesignationLabel("rest")],
   ];
   const included = new Set(options.map(([value]) => value));
+  const archivedIds = new Set(dayDesignations.filter(d=>d.loggable&&isRoutineArchived(d.id)).map(d=>d.id));
+  const filtered = options.filter(([value]) => { const mapped=trackerDayForPlanPrimary(value); return !archivedIds.has(mapped); });
+  options.splice(0, options.length, ...filtered);
   dayDesignations.forEach(day => {
     const value = day.primaryValue || day.id;
-    if (!included.has(value)) { options.push([value, day.label]); included.add(value); }
+    if (!included.has(value) && !isRoutineArchived(day.id)) { options.push([value, day.label]); included.add(value); }
   });
   Object.entries(bank).filter(([,entry]) => !entry?.archived).sort((a,b) => a[1].name.localeCompare(b[1].name)).forEach(([key,entry]) => {
     if (entry?.name) options.push([`bank-primary:${key}`, entry.name]);
@@ -1179,7 +1209,7 @@ function preserveCompletedExerciseDetails(date) {
   Object.entries(dayLog.entries || {}).forEach(([id, entry]) => {
     if (entryHasData(entry) && exerciseMap[id] && !dayLog.completedExercises[id]) {
       const ex = exerciseMap[id];
-      dayLog.completedExercises[id] = { ...ex, dayDesignation:bank[bankKey(ex.name || "")]?.dayDesignation || "" };
+      dayLog.completedExercises[id] = { ...ex, dayDesignation:bank[bankKey(ex.name || "")]?.dayDesignation || "", sessionDayDesignation:activeDayId };
     }
   });
 }
@@ -1188,6 +1218,8 @@ function populatePlannedExercises(date, primary) {
   const dayId = trackerDayForPlanPrimary(primary) || (primary?.startsWith("bank-primary:") ? dayLog.plan?.primaryDayId || "cardio" : null);
   preserveCompletedExerciseDetails(date);
   if (!dayId || dayId === "rest") return;
+  dayLog.plan ||= {};
+  dayLog.plan.activityKey = primary;
   let assigned;
   if (primary?.startsWith("bank-primary:")) {
     const one = bankExerciseForPlan(primary.slice("bank-primary:".length));
@@ -1329,7 +1361,7 @@ function renderActivityDateBar() {
   const bar = el(`<div class="log-activity-date"><div><strong>Activity date</strong><span></span></div></div>`);
   bar.querySelector("span").textContent = state.tab === "plan"
     ? "The planner week follows this shared date."
-    : "Log the activity planned for this date.";
+    : "Log follows the activity selected in Plan; unplanned workouts can be started when no plan is assigned.";
   bar.appendChild(renderDateButton(state.selectedDate, (iso) => {
     state.selectedDate = iso;
     state.selectedDayId = null;
@@ -1348,7 +1380,7 @@ function renderWeeklyPlan() {
   const start = mondayOfIso(state.selectedDate);
   const end = addDaysIso(start,6);
   const range = `${fmtDate(start)} – ${fmtDate(end)}, ${isoToParts(end).year}`;
-  const panel = el(`<section class="log-week-plan"><div class="log-week-head"><div><div class="log-week-kicker">WEEKLY PLAN</div><h2></h2><p>The planner week follows this activity date. Choose a Primary for each dated activity and select Level Up from the exercise bank. Pilates Reformer covers both Core and Mobility once.</p></div></div><div class="log-week-days"></div><div class="log-week-balance"><div class="log-week-balance-head"><strong>Weekly balance</strong><span>Upper/Lower strength target 2 each · recovery as needed</span></div><div class="log-week-counts"></div></div></section>`);
+  const panel = el(`<section class="log-week-plan"><div class="log-week-head"><div><div class="log-week-kicker">WEEKLY PLAN</div><h2></h2><p>The planner week follows this activity date. Choose a Primary for each dated activity and select Level Up from the exercise bank. The selected activity controls Log; unrelated cardio exercises are not substituted. Pilates Reformer covers both Core and Mobility once.</p></div></div><div class="log-week-days"></div><div class="log-week-balance"><div class="log-week-balance-head"><strong>Weekly balance</strong><span>Upper/Lower strength target 2 each · recovery as needed</span></div><div class="log-week-counts"></div></div></section>`);
   panel.querySelector("h2").textContent = range;
   const days = panel.querySelector(".log-week-days");
   WEEKDAY_LABELS.forEach((label,i) => {
@@ -1729,7 +1761,9 @@ function renderToday() {
     wrap.appendChild(undo);
   }
   const current = selectedDayInfo();
-  const header = el(`<div class="day-header"><div class="day-name">${current ? current.label : "No activity planned"}</div></div>`);
+  const plannedKeyForHeader = logs[state.selectedDate]?.plan?.primary;
+  const plannedActivityLabel = ({swim:"Swim",ellip:"Elliptical",walk:"Walking",treadmill:"Treadmill"})[plannedKeyForHeader];
+  const header = el(`<div class="day-header"><div class="day-name">${current ? safeText(plannedActivityLabel || current.label) : "No activity planned"}</div></div>`);
   wrap.appendChild(header);
   if (current && current.id !== "rest") {
     const scopeWrap = el(`<label class="routine-scope-control">Changes apply to <select aria-label="Editing scope"><option value="routine">Saved routine</option><option value="today">This workout only</option></select></label>`);
@@ -1753,9 +1787,9 @@ function renderToday() {
   if (runStrip) wrap.appendChild(runStrip);
 
   if (!current) {
-    const prompt = el(`<div class="empty-state"><strong>No activity is assigned to this date.</strong><p>Choose a day type here to open its saved routine. You can also set the weekly plan in Plan.</p><div class="form-row"><label for="log-day-type">Day type</label><select id="log-day-type"><option value="">Choose a day type…</option></select></div><div class="cl-actions"><button class="btn-primary" id="open-log-day" disabled>Open activity</button><button class="btn-secondary" id="open-plan-from-log">Open Plan</button></div></div>`);
+    const prompt = el(`<div class="empty-state"><strong>No activity is assigned to this date.</strong><p>Choose a day type here to start an unplanned workout, or use Plan to set the activity for this date. When a plan exists, Log follows that selection automatically.</p><div class="form-row"><label for="log-day-type">Unplanned workout type</label><select id="log-day-type"><option value="">Choose a day type…</option></select></div><div class="cl-actions"><button class="btn-primary" id="open-log-day" disabled>Start workout</button><button class="btn-secondary" id="open-plan-from-log">Open Plan</button></div></div>`);
     const selector = prompt.querySelector("#log-day-type");
-    dayDesignations.forEach(day => selector.appendChild(el(`<option value="${safeText(day.id)}">${safeText(day.label)}</option>`)));
+    dayDesignations.filter(day=>day.loggable&&!isRoutineArchived(day.id)).forEach(day => selector.appendChild(el(`<option value="${safeText(day.id)}">${safeText(day.label)}</option>`)));
     const openDay = prompt.querySelector("#open-log-day");
     selector.onchange = () => { openDay.disabled = !selector.value; };
     openDay.onclick = () => { if (selector.value) setDayType(selector.value); };
@@ -1769,7 +1803,12 @@ function renderToday() {
     return wrap;
   }
 
-  const dayExercises = getExerciseList(state.selectedDate, current.id);
+  let dayExercises = getExerciseList(state.selectedDate, current.id);
+  const plannedActivityKey = logs[state.selectedDate]?.plan?.primary || "";
+  if (current.id === "cardio" && ["swim","ellip","walk","treadmill"].includes(plannedActivityKey)) {
+    const patterns = {swim:/swim|pool|lap/i,ellip:/elliptical|ellip/i,walk:/walk/i,treadmill:/treadmill/i};
+    dayExercises = dayExercises.filter(ex => patterns[plannedActivityKey].test(String(ex.name||"")));
+  }
   const todayLog = logs[state.selectedDate] || { dayId: current.id, entries: {} };
   const appendRoutineRestorePrompt = (listKey, label) => {
     const savedRoutine = Array.isArray(library[listKey]) ? library[listKey] : [];
@@ -2365,7 +2404,7 @@ function removeExerciseFromDay(dayId, exId, routineBuilder = false) {
 
 function updateSet(exId, idx, field, value, listKey = null, exerciseSnapshot = null) {
   lastDeletedSet = null;
-  const dayId = selectedDayInfo()?.id || state.selectedDayId;
+  const dayId = selectedDayInfo()?.id || state.selectedDayId || logs[state.selectedDate]?.dayId || "cardio";
   const snapshotKey = listKey || dayId;
   const date = state.selectedDate;
   const ex = exerciseSnapshot || allExercises()[exId];
@@ -2412,7 +2451,7 @@ function deleteWorkoutSet(ex, idx, listKey) {
   if (current.length <= 1) { alert("Keep at least one set. You can clear the workout entry if you need to remove all recorded sets."); return; }
   if (!confirm(`Delete set ${idx + 1} for ${ex.name}? Other sets will be kept exactly as recorded.`)) return;
   if (!day) return;
-  lastDeletedSet = { date, day: JSON.parse(JSON.stringify(day)) };
+  lastDeletedSet = { date, day: JSON.parse(JSON.stringify(day)), exerciseId:ex.id, deletedIndex:idx, deletedSet:{...current[idx]} };
   const remainingPairs = current.map((set, i) => ({set:{...set}, index:i})).filter(item => item.index !== idx);
   const remaining = remainingPairs.map(item => item.set);
   const remainingTargets = remainingPairs.map(item => targetForSet(ex, item.index));
@@ -3003,7 +3042,7 @@ function loggedExerciseDefinition(date, exId) {
 function loggedExerciseDesignation(date, exId) {
   const day = logs?.[date] || {};
   const ex = loggedExerciseDefinition(date, exId);
-  return ex?.dayDesignation || bank[bankKey(ex?.name || "")]?.dayDesignation ||
+  return ex?.sessionDayDesignation || ex?.dayDesignation || bank[bankKey(ex?.name || "")]?.dayDesignation ||
     (day.dayId && ["upper","lower","core","mobility","pilates","cardio"].includes(day.dayId) ? day.dayId : "");
 }
 function loggedExerciseRecords(date) {
@@ -3030,7 +3069,7 @@ function sharedWeeklyTrainingMetrics(date) {
   const strengthDates = new Set(), swimDates = new Set(), pilatesDates = new Set(), walkDates = new Set();
   dates.forEach(d => {
     const day = logs[d] || {}, records = loggedExerciseRecords(d);
-    if (records.some(r => isStrengthDesignation(r.designation) || (!r.designation && isStrengthDesignation(day.dayId)))) strengthDates.add(d);
+    if (records.some(r => isStrengthDesignation(r.designation) && (r.entry?.sets || []).some(set => set && set.reps != null))) strengthDates.add(d);
     records.forEach(r => {
       const name = String(r.exercise?.name || r.id || "").toLowerCase();
       if (/swim/.test(name)) swimDates.add(d);
@@ -3229,8 +3268,9 @@ function coachReportStats(date) {
   const start=coachWeekStart(date), end=addDaysIso(start,6), week=(coachData.healthWorkouts||[]).filter(x=>x.date>=start&&x.date<=end);
   const swims=(coachData.swims||[]).filter(x=>x.date>=start&&x.date<=end);
   const zone2=swims.reduce((n,x)=>n+(Number(x.zone2)||0),0);
-  const strengthDays=new Set(Object.keys(logs||{}).filter(d=>d>=start&&d<=end&&Object.keys(logs[d]?.entries||{}).length)).size;
-  return {week,swims,zone2,strengthDays};
+  const strengthDays=new Set(Object.keys(logs||{}).filter(d=>d>=start&&d<=end&&loggedExerciseRecords(d).some(r=>isStrengthDesignation(r.designation)&&(r.entry?.sets||[]).some(set=>set&&set.reps!=null))));
+  (coachData.healthWorkouts||[]).filter(w=>w.date>=start&&w.date<=end&&/strength/i.test(w.category||"")).forEach(w=>strengthDays.add(w.date));
+  return {week,swims,zone2,strengthDays:strengthDays.size};
 }
 
 
@@ -3302,8 +3342,26 @@ function renderTrainingCoach() {
     content.appendChild(history);
   } else if(state.coachSection==='schedule') {
     const card=el(`<section class="coach-card"><h2>Flexible availability</h2><p>All seven days are available by default. Add a commute, tournament, appointment, or other commitment only when it actually applies. A date-range commitment temporarily changes that day's availability; no weekday is permanently blocked.</p><div class="coach-availability-week"></div><form id="coach-commit-form"><label>Commitment name<input name="name" required placeholder="Work commute, tournament, appointment"></label><div class="coach-form-row"><label>Start date<input type="date" name="start" required value="${date}"></label><label>End date<input type="date" name="end" value="${date}"></label></div><label>Availability impact<select name="impact"><option value="busy">Unavailable for gym</option><option value="limited">Limited time</option><option value="flex">Flexible / note only</option></select></label><button class="btn-primary" type="submit">Save commitment</button></form><div class="coach-commit-list"></div></section>`);
+    const rescheduleBtn=el(`<button type="button" class="btn-secondary" id="coach-reschedule">Reschedule workouts around unavailable days</button>`);
+    rescheduleBtn.onclick=()=>{
+      const start=coachWeekStart(date), days=Array.from({length:7},(_,i)=>addDaysIso(start,i));
+      const moves=[];
+      const strengthLike=v=>["upper","upper-b","lower","lower-b","fullbody"].includes(v);
+      const planned=days.filter(d=>{const p=planForDate(d);return !!p.primary && p.primary!=="rest" && !dayLogHasRealData(logs[d],d) && coachAvailabilityFor(d).state==="unavailable";});
+      planned.forEach(from=>{
+        const plan={...planForDate(from)};
+        const candidates=days.filter(to=>to!==from&&coachAvailabilityFor(to).state!=="unavailable"&&!planForDate(to).primary&&!dayLogHasRealData(logs[to],to));
+        candidates.sort((a,b)=>{
+          const score=to=>{const prev=addDaysIso(to,-1),next=addDaysIso(to,1);let n=0;if(strengthLike(plan.primary)&&[prev,next].some(d=>strengthLike(planForDate(d).primary)))n+=10;if(coachAvailabilityFor(to).state==="limited")n+=3;return n;};return score(a)-score(b)||a.localeCompare(b);
+        });
+        if(candidates.length){const to=candidates[0];logs[to] ||= {entries:{}};logs[to].plan={...plan,rescheduledFrom:from};delete logs[from].plan; if(!Object.keys(logs[from]).some(k=>k!=="entries"&&k!=="dayId")) delete logs[from].dayId; moves.push({from,to,label:planPrimaryLabel(plan.primary,plan)});}
+      });
+      if(moves.length){saveLogs(logs);alert(`Rescheduled ${moves.length} planned workout${moves.length===1?"":"s"}:\n`+moves.map(m=>`${fmtDate(m.from)} → ${fmtDate(m.to)} · ${m.label}`).join("\n"));render();}
+      else alert("No eligible planned workouts needed rescheduling. Completed workouts were left untouched.");
+    };
+    card.appendChild(rescheduleBtn);
     const availability=card.querySelector('.coach-availability-week');for(let i=0;i<7;i++){const d=addDaysIso(coachWeekStart(date),i),a=coachAvailabilityFor(d),row=el(`<div class="coach-rec"><strong></strong><span></span></div>`);row.querySelector('strong').textContent=new Date(d+'T12:00:00').toLocaleDateString(undefined,{weekday:'long',month:'short',day:'numeric'});row.querySelector('span').textContent=a.state==='available'?'Available':a.state==='limited'?'Limited':'Unavailable';availability.appendChild(row);}
-    card.querySelector('form').onsubmit=e=>{e.preventDefault();const f=new FormData(e.currentTarget);coachData.commitments ||= [];coachData.commitments.push({id:Date.now().toString(),name:String(f.get('name')),start:String(f.get('start')),end:String(f.get('end')||f.get('start')),impact:String(f.get('impact'))});coachSave();render();};
+    card.querySelector('form').onsubmit=e=>{e.preventDefault();const f=new FormData(e.currentTarget),start=String(f.get('start')),end=String(f.get('end')||start);if(end<start){alert('End date must be on or after the start date.');return;}coachData.commitments ||= [];coachData.commitments.push({id:crypto.randomUUID?.()||Date.now().toString(),name:String(f.get('name')),start,end,impact:String(f.get('impact'))});coachSave();render();};
     const list=card.querySelector('.coach-commit-list');coachCommitments().forEach(item=>{const row=el(`<article class="coach-rec"><strong></strong><span></span><button class="btn-secondary">Remove</button></article>`);row.querySelector('strong').textContent=item.name;row.querySelector('span').textContent=`${item.start} – ${item.end||item.start}`;row.querySelector('button').onclick=()=>{coachData.commitments=coachCommitments().filter(x=>x.id!==item.id);coachSave();render();};list.appendChild(row);});content.appendChild(card);
   }
 
@@ -4157,11 +4215,12 @@ function openEditExerciseModal(dayId, exId, routineBuilder = false) {
   trackSelect.value = ex.trackType || "weight";
   typeSelect.value = ex.type || "other";
   customUnitInput.value = ex.customUnit || "";
-  const n0 = exNumSets(ex);
+  const savedWorkoutSets = !routineBuilder ? logs[date]?.entries?.[exId]?.sets : null;
+  const n0 = Array.isArray(savedWorkoutSets) && savedWorkoutSets.length ? savedWorkoutSets.length : exNumSets(ex);
   numSetsInput.value = n0;
   if (routineBuilder) modal.querySelector("#edit-scope-row").hidden = true;
   editScopeSelect.value = routineBuilder ? "routine" : (dayLogHasRealData(logs[date], date) ? "today" : (state.editScope === "today" ? "today" : "routine"));
-  const starting = defaultSets(ex, date);
+  const starting = Array.isArray(savedWorkoutSets) && savedWorkoutSets.length ? savedWorkoutSets : defaultSets(ex, date);
   const w0 = Array.from({length:n0},(_,i)=>starting[i]?.weight ?? 20);
   setNumberRow(weightsRow, n0, w0, labelFnFor(trackSelect.value));
   setNumberRow(targetsRow, n0, Array.from({ length: n0 }, (_, i) => targetForSet(ex, i)), labelFnFor(trackSelect.value));
@@ -4231,6 +4290,9 @@ function openEditExerciseModal(dayId, exId, routineBuilder = false) {
         resized.push({weight:trackType === "weight" ? (numericWeight(weights[index]) ?? numericWeight(weights.at(-1)) ?? 20) : null, reps:null});
       }
       while (resized.length > numSets && resized.at(-1)?.reps == null) resized.pop();
+      // Existing completed sets remain untouched, including their actual weights and reps.
+      // If the user reduces the set count below the number of completed sets, keep them all.
+      if (resized.length < loggedSets.filter(set=>set?.reps!=null).length) resized.push(...loggedSets.slice(resized.length).filter(set=>set?.reps!=null));
       dayLog.entries[exId] = {sets:resized};
       preserveCompletedExerciseDetails(date);
       saveLogs(logs);

@@ -1,5 +1,5 @@
 // ---------- Data ----------
-const APP_VERSION = "v82";
+const APP_VERSION = "v83";
 // Day "type" is now something you assign per date from the Log tab,
 // not a fixed weekly rotation. Every loggable day works identically — its
 // own exercise list, bank-integrated add/edit, circuits, and an optional
@@ -2921,23 +2921,71 @@ function coachHealthType(type) {
   const map={HKWorkoutActivityTypeSwimming:"Swimming",HKWorkoutActivityTypeTraditionalStrengthTraining:"Strength",HKWorkoutActivityTypeFunctionalStrengthTraining:"Strength",HKWorkoutActivityTypeWalking:"Walking",HKWorkoutActivityTypeElliptical:"Elliptical",HKWorkoutActivityTypeCycling:"Cycling",HKWorkoutActivityTypeStairs:"StairMaster",HKWorkoutActivityTypeStairClimbing:"StairMaster",HKWorkoutActivityTypePilates:"Pilates",HKWorkoutActivityTypeRunning:"Running",HKWorkoutActivityTypeYoga:"Yoga",HKWorkoutActivityTypeWaterFitness:"Water Fitness"};
   return map[type] || null;
 }
-function coachImportHealthXML(xmlText) {
-  // Apple Health export.xml is parsed locally in the browser; no health data is uploaded.
-  const workouts=[]; const re=/<Workout\b([^>]*)>/g; let m;
+function coachParseHealthWorkout(block) {
+  const open=block.match(/^<Workout\b([^>]*)>/); if(!open)return null;
+  const a=open[1];
   const attr=(str,key)=>{const x=str.match(new RegExp('(?:^|\\s)'+key+'="([^"]*)"'));return x?x[1]:'';};
-  while((m=re.exec(xmlText))!==null){const a=m[1], type=attr(a,'workoutActivityType'), category=coachHealthType(type); if(!category)continue;
-    const start=attr(a,'startDate'), end=attr(a,'endDate'), date=start.slice(0,10), duration=Number(attr(a,'duration'))||0;
-    if(!date)continue; workouts.push({id:'ah-'+[type,start,end].join('|'),date,category,minutes:Math.round(duration*10)/10,source:attr(a,'sourceName')});
+  const type=attr(a,'workoutActivityType'), category=coachHealthType(type); if(!category)return null;
+  const start=attr(a,'startDate'), end=attr(a,'endDate'), date=start.slice(0,10), duration=Number(attr(a,'duration'))||0;
+  if(!date)return null;
+  const zoneMatch=block.match(/<WorkoutZoneGroup\b([^>]*)>([\s\S]*?)<\/WorkoutZoneGroup>/);
+  let zones=null;
+  if(zoneMatch && /HKQuantityTypeIdentifierHeartRate/.test(zoneMatch[1])) {
+    zones=[...zoneMatch[2].matchAll(/<WorkoutZone\b([^>]*)\/?\s*>/g)].map(m=>{
+      const z=m[1], n=k=>{const v=attr(z,k);return v===''?null:Number(v);};
+      const unit=attr(z,'durationUnit')||'min', raw=Number(attr(z,'duration'))||0;
+      return {min:n('minimum'),max:n('maximum'),minutes:Math.round((unit==='sec'?raw/60:raw)*10)/10};
+    });
+    if(!zones.length)zones=null;
   }
-  const existing=new Set((coachData.healthWorkouts||[]).map(x=>x.id));
-  const fresh=workouts.filter(x=>!existing.has(x.id));
-  coachData.healthWorkouts=[...(coachData.healthWorkouts||[]),...fresh].sort((a,b)=>a.date.localeCompare(b.date));
-  // Keep swim history separate from manually entered records; do not invent Zone 2 minutes.
-  const knownSwims=new Set((coachData.swims||[]).filter(x=>x.healthImport).map(x=>x.importId));
-  const swims=fresh.filter(x=>x.category==='Swimming'&&!knownSwims.has(x.id)).map(x=>({id:'sw-'+x.id,importId:x.id,date:x.date,yards:0,minutes:x.minutes,zone2:0,hr:0,notes:'Imported from Apple Health. Distance and Zone 2 minutes were not available in the workout summary.',healthImport:true}));
-  coachData.swims=[...(coachData.swims||[]),...swims]; coachData.healthImport={date:new Date().toISOString(),workouts:fresh.length,swims:swims.length}; coachSave();
-  return {workouts:fresh.length,swims:swims.length,total:coachData.healthWorkouts.length};
+  const hrMatch=block.match(/<WorkoutStatistics\b([^>]*HKQuantityTypeIdentifierHeartRate[^>]*)\/?\s*>/);
+  const avg=hrMatch?Number(attr(hrMatch[1],'average'))||0:0;
+  const max=hrMatch?Number(attr(hrMatch[1],'maximum'))||0:0;
+  return {id:'ah-'+[type,start,end].join('|'),date,category,minutes:Math.round(duration*10)/10,source:attr(a,'sourceName'),avgHR:avg,maxHR:max,zones};
 }
+async function coachImportHealthFile(file, onProgress) {
+  // Stream the large Apple Health XML locally; do not load the full export into memory or upload it.
+  const reader=file.stream().getReader(), decoder=new TextDecoder(); let buffer='', parsed=[], bytes=0, done=false;
+  const consume=chunk=>{
+    buffer+=chunk;
+    const re=/<Workout\b[^>]*>[\s\S]*?<\/Workout>/g; let m,last=0;
+    while((m=re.exec(buffer))!==null){const item=coachParseHealthWorkout(m[0]);if(item)parsed.push(item);last=re.lastIndex;}
+    if(last)buffer=buffer.slice(last);
+    else if(buffer.length>2_000_000) { const keep=buffer.lastIndexOf('<Workout'); buffer=keep>=0?buffer.slice(keep):buffer.slice(-1000); }
+  };
+  while(!done){const part=await reader.read();done=part.done;if(part.value){bytes+=part.value.byteLength;consume(decoder.decode(part.value,{stream:!done}));if(onProgress)onProgress(bytes,file.size||0,parsed.length);}}
+  if(buffer.includes('<Workout'))consume('');
+  const existing=new Map((coachData.healthWorkouts||[]).map(x=>[x.id,x])); let fresh=0, enriched=0;
+  parsed.forEach(x=>{
+    const old=existing.get(x.id);
+    if(!old){existing.set(x.id,x);fresh++;}
+    else if(!old.zones && x.zones){existing.set(x.id,{...old,...x});enriched++;}
+  });
+  const merged=[...existing.values()].sort((a,b)=>a.date.localeCompare(b.date));
+  coachData.healthWorkouts=merged;
+  // Preserve workout-zone results as Apple recorded them. New zone boundaries are taken from
+  // the newest workout-zone group in this export, rather than guessed from age or formulas.
+  const withZones=parsed.filter(x=>Array.isArray(x.zones)&&x.zones.length).sort((a,b)=>a.date.localeCompare(b.date));
+  if(withZones.length){const latest=withZones[withZones.length-1], prior=coachData.heartRateZones; if(!prior?.workoutDate || latest.date>=prior.workoutDate)coachData.heartRateZones={source:'Apple Health workout zones',updatedAt:new Date().toISOString(),workoutDate:latest.date,zones:latest.zones};}
+  coachData.swims ||= [];
+  const knownSwims=new Set(coachData.swims.filter(x=>x.healthImport).map(x=>x.importId));
+  // Enrich existing Apple-imported swims when a later export adds zone details.
+  coachData.swims.forEach(sw=>{if(sw.healthImport){const match=parsed.find(x=>x.id===sw.importId&&x.zones);if(match){sw.zones=match.zones;sw.zone2=match.zones[1]?.minutes||0;sw.hr=match.avgHR||sw.hr||0;}}});
+  const newSwims=parsed.filter(x=>x.category==='Swimming'&&!knownSwims.has(x.id)).map(x=>{
+    const z=x.zones||[];return {id:'sw-'+x.id,importId:x.id,date:x.date,yards:0,minutes:x.minutes,zone2:z[1]?.minutes||0,hr:x.avgHR||0,notes:'Imported from Apple Health. Workout details and heart-rate zones are from the Apple Health export.',healthImport:true,zones:z};
+  });
+  coachData.swims.push(...newSwims);
+  coachData.healthImport={date:new Date().toISOString(),workouts:fresh,swims:newSwims.length,enriched,scanned:parsed.length};
+  coachSave();
+  return {workouts:fresh,swims:newSwims.length,enriched,total:merged.length,zoneWorkouts:withZones.length};
+}
+function coachZoneLabel(z,i) { return `${z.min==null?'Below':Math.round(z.min)}${z.max==null?'+':'–'+Math.round(z.max)} bpm`; }
+function coachZoneTotals(workouts) {
+  const totals=[0,0,0,0,0];
+  workouts.forEach(w=>(w.zones||[]).forEach((z,i)=>{if(i<5)totals[i]+=Number(z.minutes)||0;}));
+  return totals.map(x=>Math.round(x*10)/10);
+}
+
 function coachAvailabilityFor(date) {
   const active=coachCommitments().filter(x=>date>=x.start && date<=(x.end||x.start));
   if(active.some(x=>x.impact==='busy'))return {state:'unavailable',items:active};
@@ -2953,10 +3001,15 @@ function coachReportStats(date) {
 }
 
 function renderTrainingCoach() {
-  const wrap=el(`<main class="coach-page"><section class="coach-hero"><div class="coach-kicker">YOUR PERSONAL TRAINING SYSTEM</div><h1>Training Progression</h1><p>Build consistency. Build capacity. Measure real improvement.</p></section><div class="coach-tabs"><button data-section="overview">Overview</button><button data-section="strength">Strength coach</button><button data-section="swimming">Swimming</button><button data-section="schedule">Availability</button><button data-section="readiness">Readiness</button><button data-section="reports">Reports</button></div><div class="coach-content"></div></main>`);
+  const wrap=el(`<main class="coach-page"><section class="coach-hero"><div class="coach-kicker">YOUR PERSONAL TRAINING SYSTEM</div><h1>Your Training Coach</h1><p>Clear next steps for strength, swimming, cardio, and recovery.</p></section><div class="coach-tabs"><button data-section="overview">Overview</button><button data-section="strength">Strength coach</button><button data-section="swimming">Swimming</button><button data-section="heartrate">Heart rate zones</button><button data-section="schedule">Availability</button><button data-section="readiness">Readiness</button><button data-section="reports">Reports</button></div><div class="coach-content"></div></main>`);
   wrap.querySelectorAll('.coach-tabs button').forEach(b=>{b.classList.toggle('active',b.dataset.section===state.coachSection);b.onclick=()=>{state.coachSection=b.dataset.section;render();};});
   const content=wrap.querySelector('.coach-content'), date=coachDate(), counts=coachWeekCounts(date);
   if(state.coachSection==='overview') {
+    const ready=coachReadiness(date), todayWorkouts=(coachData.healthWorkouts||[]).filter(x=>x.date===date), lastWorkout=todayWorkouts[todayWorkouts.length-1];
+    const cautious=ready.energy==='Low'||ready.sleep==='Poor'||ready.soreness==='High'||ready.pain==='Yes';
+    const guidance=ready.energy?(cautious?'Consider a lighter session or recovery today. Do not train through pain.':'Your check-in does not flag an obvious reason to change the plan. Follow your planned session and adjust to how you feel.'):(lastWorkout?`You logged ${lastWorkout.category.toLowerCase()} today. Allow recovery and use your next planned session rather than adding extra work.`:'Complete the readiness check-in to get a clearer recommendation for today. Your planned training remains the starting point.');
+    const todayCard=el(`<section class="coach-card"><div class="coach-kicker">TODAY</div><h2>Today's coaching</h2><p>${safeText(guidance)}</p><div class="coach-callout">Strength follows your saved routine. Cardio is separate and is never added automatically.</div></section>`);
+    content.appendChild(todayCard);
     const card=el(`<section class="coach-card"><div class="coach-kicker">12-WEEK PERFORMANCE PROGRAM</div><h2>Your training block</h2><p>Weeks 1–4 Foundation · Weeks 5–8 Development · Weeks 9–11 Performance · Week 12 Evaluation</p><div class="coach-grid"><div><strong>${counts.strength}</strong><span>Logged strength days this week</span></div><div><strong>${counts.swim}</strong><span>Recorded swim activities</span></div><div><strong>${counts.pilates}</strong><span>Pilates activities</span></div><div><strong>${counts.walk}</strong><span>Walking activities</span></div></div><p class="coach-note">Counts reflect existing logged records where activity names are identifiable. They are not completion grades.</p></section>`);
     content.appendChild(card);
     const recs=coachRecommendations(); const r=el(`<section class="coach-card"><h2>Strength progression opportunities</h2><p>Recommendations use your most recent saved sets. Confirm form and effort before increasing resistance.</p><div class="coach-recommendations"></div></section>`);
@@ -2979,13 +3032,27 @@ function renderTrainingCoach() {
     const currentWeek=coachWeekStart(date), weekSwims=coachData.swims.filter(x=>x.date>=currentWeek&&x.date<=addDaysIso(currentWeek,6));
     const zone2=weekSwims.reduce((n,x)=>n+(Number(x.zone2)||0),0), yards=weekSwims.reduce((n,x)=>n+(Number(x.yards)||0),0);
     const card=el(`<section class="coach-card"><h2>Swimming development</h2><p>Build from your existing swimming experience. Track distance and accumulated Zone 2 minutes separately; distance alone does not establish aerobic intensity.</p><div class="coach-grid"><div><strong>${zone2}</strong><span>Zone 2 minutes this week</span></div><div><strong>${yards.toLocaleString()}</strong><span>Yards this week</span></div><div><strong>${weekSwims.length}</strong><span>Recorded sessions</span></div><div><strong>30 min</strong><span>Long-term Zone 2 objective</span></div></div><div class="coach-callout">Use a reliable heart-rate reading alongside breathing and perceived effort. Swimming wrist heart-rate readings can be imperfect; do not chase a number at the expense of safe, comfortable technique.</div></section>`);
-    const importCard=el(`<section class="coach-card"><h2>Import Apple Health history</h2><p>Select the <strong>export.xml</strong> file inside your Apple Health export ZIP. Processing happens locally in this browser. Imported workouts are deduplicated. Apple Health workout summaries do not reliably provide swimming Zone 2 minutes, so those remain blank rather than being guessed.</p><label>Apple Health export.xml<input id="coach-health-xml" type="file" accept=".xml,text/xml,application/xml"></label><div class="coach-callout" id="coach-health-result">${coachData.healthImport?`Last import: ${coachData.healthImport.workouts} new workouts, ${coachData.healthImport.swims} swims.`:'No Apple Health import recorded yet.'}</div></section>`);
-    importCard.querySelector('#coach-health-xml').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;const result=importCard.querySelector('#coach-health-result');try{result.textContent='Reading and importing locally…';const xml=await file.text();const out=coachImportHealthXML(xml);result.textContent=`Import complete: ${out.workouts} new workouts, including ${out.swims} swims. ${out.total} historical workouts are now available in Reports.`;render();}catch(err){result.textContent='Could not read this export.xml file. Extract export.xml from the Apple Health ZIP and try again.';}};
-    const formCard=el(`<section class="coach-card"><h2>Record a swim</h2><form id="coach-swim-form"><label>Date<input type="date" name="date" required value="${date}"></label><div class="coach-form-row"><label>Distance (yards)<input type="number" name="yards" min="0" step="25" placeholder="1000"></label><label>Total minutes<input type="number" name="minutes" min="0" step="1" placeholder="40"></label></div><div class="coach-form-row"><label>Zone 2 minutes<input type="number" name="zone2" min="0" step="1" placeholder="20"></label><label>Average heart rate<input type="number" name="hr" min="0" max="220" placeholder="125"></label></div><label>Notes<input name="notes" placeholder="Technique, rests, how it felt"></label><button class="btn-primary" type="submit">Save swim</button></form></section>`);
-    formCard.querySelector('form').onsubmit=e=>{e.preventDefault();const f=new FormData(e.currentTarget);const entry={id:Date.now().toString(),date:String(f.get('date')),yards:Number(f.get('yards'))||0,minutes:Number(f.get('minutes'))||0,zone2:Number(f.get('zone2'))||0,hr:Number(f.get('hr'))||0,notes:String(f.get('notes')||'')};coachData.swims.push(entry);coachSave();render();};
+    const importCard=el(`<section class="coach-card"><h2>Import Apple Health workouts</h2><p>Export your data from Apple Health, unzip the export, then select <strong>export.xml</strong>. The tracker reads the file on this device. You do not need Health Auto Export or a separate swim entry. Previously imported workouts are skipped.</p><label>Apple Health export.xml<input id="coach-health-xml" type="file" accept=".xml,text/xml,application/xml"></label><div class="coach-callout" id="coach-health-result">${coachData.healthImport?`Last import: ${coachData.healthImport.workouts} new workouts, ${coachData.healthImport.swims} new swims, ${coachData.healthImport.enriched||0} records enriched.`:'No Apple Health import recorded yet.'}</div></section>`);
+    importCard.querySelector('#coach-health-xml').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;const result=importCard.querySelector('#coach-health-result');try{result.textContent='Reading Apple Health export locally…';const out=await coachImportHealthFile(file,(bytes,total,count)=>{result.textContent=`Reading ${Math.round(bytes/1024/1024)} MB · ${count.toLocaleString()} workouts found…`;});result.textContent=`Import complete: ${out.workouts} new workouts, ${out.swims} new swims, ${out.enriched} existing records updated with zone details. ${out.total} workouts available in your history.`;render();}catch(err){console.error(err);result.textContent='The file could not be imported. Select the export.xml file extracted from your Apple Health export ZIP.';}};
     const history=el(`<section class="coach-card"><h2>Recent swim records</h2><div class="coach-recommendations"></div></section>`);const list=history.querySelector('.coach-recommendations');
     coachData.swims.slice().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,12).forEach(x=>{const row=el(`<article class="coach-rec"><strong></strong><span></span><small></small></article>`);row.querySelector('strong').textContent=fmtDate(x.date);row.querySelector('span').textContent=`${x.yards.toLocaleString()} yd · ${x.minutes} min`;row.querySelector('small').textContent=`Zone 2: ${x.zone2} min${x.hr?' · Avg HR '+x.hr+' bpm':''}${x.notes?' · '+x.notes:''}`;list.appendChild(row);});
-    content.append(card,importCard,formCard,history);
+    content.append(card,importCard,history);
+  } else if(state.coachSection==='heartrate') {
+    const zones=coachData.heartRateZones?.zones||[];
+    const all=coachData.healthWorkouts||[], zoneWorkouts=all.filter(x=>x.zones?.length);
+    const start=coachWeekStart(date),end=addDaysIso(start,6),week=zoneWorkouts.filter(x=>x.date>=start&&x.date<=end);
+    const totals=coachZoneTotals(week), grand=totals.reduce((a,b)=>a+b,0);
+    const card=el(`<section class="coach-card"><div class="coach-kicker">APPLE WATCH · APPLE HEALTH</div><h2>Your heart-rate zones</h2><p>Zone boundaries and workout zone times are taken from Apple Health. The tracker does not calculate replacement zones from your age.</p><div class="coach-callout">${zones.length?`Latest Apple zone information found in your export: ${safeText(fmtDate(coachData.heartRateZones.workoutDate))}.`:'No Apple Watch heart-rate zone details have been found in an imported workout yet. Import a recent Apple Health export containing workouts to populate this section.'}</div><div class="coach-zone-list"></div><p class="coach-note">Apple Health exports workout-specific zone boundaries. The displayed settings update when a later import includes a workout recorded with your changed Apple Watch zones.</p></section>`);
+    const list=card.querySelector('.coach-zone-list');
+    if(zones.length)zones.forEach((z,i)=>{const row=el(`<article class="coach-rec"><strong>Zone ${i+1}</strong><span></span><small></small></article>`);row.querySelector('span').textContent=coachZoneLabel(z,i);row.querySelector('small').textContent=`${Number(z.minutes)||0} min in the latest workout`;list.appendChild(row);});
+    else list.appendChild(el('<p class="coach-note">Zone information will appear after an eligible import.</p>'));
+    content.appendChild(card);
+    const weekly=el(`<section class="coach-card"><h2>This week's time in each zone</h2><p>${grand.toFixed(1)} minutes recorded across ${week.length} workouts with Apple Watch zone data.</p><div class="coach-zone-list"></div></section>`);const wlist=weekly.querySelector('.coach-zone-list');
+    totals.forEach((mins,i)=>{const row=el(`<article class="coach-rec"><strong>Zone ${i+1}</strong><span></span><small><span class="coach-zone-track"><span></span></span></small></article>`);row.querySelector('span').textContent=`${mins.toFixed(1)} min`;row.querySelector('.coach-zone-track span').style.width=grand?`${mins/grand*100}%`:'0%';wlist.appendChild(row);});
+    content.appendChild(weekly);
+    const history=el(`<section class="coach-card"><h2>Historical zone records</h2><p>Each workout keeps the zone boundaries and time recorded by Apple Health at the time. Importing updated Apple settings does not rewrite older workouts.</p><div class="coach-recommendations"></div></section>`);const hlist=history.querySelector('.coach-recommendations');
+    zoneWorkouts.slice().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,10).forEach(w=>{const row=el(`<article class="coach-rec"><strong></strong><span></span></article>`);row.querySelector('strong').textContent=`${fmtDate(w.date)} · ${w.category}`;row.querySelector('span').textContent=`${w.zones.reduce((n,z)=>n+(Number(z.minutes)||0),0).toFixed(1)} min zoned`;hlist.appendChild(row);});
+    content.appendChild(history);
   } else if(state.coachSection==='schedule') {
     const card=el(`<section class="coach-card"><h2>Flexible availability</h2><p>All seven days are available by default. Add a commute, tournament, appointment, or other commitment only when it actually applies. A date-range commitment temporarily changes that day's availability; no weekday is permanently blocked.</p><div class="coach-availability-week"></div><form id="coach-commit-form"><label>Commitment name<input name="name" required placeholder="Work commute, tournament, appointment"></label><div class="coach-form-row"><label>Start date<input type="date" name="start" required value="${date}"></label><label>End date<input type="date" name="end" value="${date}"></label></div><label>Availability impact<select name="impact"><option value="busy">Unavailable for gym</option><option value="limited">Limited time</option><option value="flex">Flexible / note only</option></select></label><button class="btn-primary" type="submit">Save commitment</button></form><div class="coach-commit-list"></div></section>`);
     const availability=card.querySelector('.coach-availability-week');for(let i=0;i<7;i++){const d=addDaysIso(coachWeekStart(date),i),a=coachAvailabilityFor(d),row=el(`<div class="coach-rec"><strong></strong><span></span></div>`);row.querySelector('strong').textContent=new Date(d+'T12:00:00').toLocaleDateString(undefined,{weekday:'long',month:'short',day:'numeric'});row.querySelector('span').textContent=a.state==='available'?'Available':a.state==='limited'?'Limited':'Unavailable';availability.appendChild(row);}
@@ -2994,7 +3061,7 @@ function renderTrainingCoach() {
   } else if(state.coachSection==='reports') {
     const stats=coachReportStats(date), all=coachData.healthWorkouts||[], totalMinutes=all.reduce((n,x)=>n+(Number(x.minutes)||0),0);
     const byType={};all.forEach(x=>byType[x.category]=(byType[x.category]||0)+1);
-    const card=el(`<section class="coach-card"><div class="coach-kicker">WEEKLY PERFORMANCE REVIEW</div><h2>Your training, in context</h2><p>Week of ${safeText(fmtDate(stats.week.length?stats.week[0].date:coachWeekStart(date)))}</p><div class="coach-grid"><div><strong>${stats.strengthDays}</strong><span>Strength logging days</span></div><div><strong>${stats.swims.length}</strong><span>Swim records</span></div><div><strong>${stats.zone2}</strong><span>Recorded Zone 2 minutes</span></div><div><strong>${stats.week.length}</strong><span>Imported workouts this week</span></div></div><p class="coach-note">Zone 2 totals include only values you explicitly record. Imported Apple Health workout summaries are not converted into estimated Zone 2 time.</p></section>`);
+    const card=el(`<section class="coach-card"><div class="coach-kicker">WEEKLY PERFORMANCE REVIEW</div><h2>Your training, in context</h2><p>Week of ${safeText(fmtDate(stats.week.length?stats.week[0].date:coachWeekStart(date)))}</p><div class="coach-grid"><div><strong>${stats.strengthDays}</strong><span>Strength logging days</span></div><div><strong>${stats.swims.length}</strong><span>Swim records</span></div><div><strong>${stats.zone2}</strong><span>Recorded Zone 2 minutes</span></div><div><strong>${stats.week.length}</strong><span>Imported workouts this week</span></div></div><p class="coach-note">Zone 2 totals use Apple Health workout zone data when it is present. Missing zone data is left blank rather than estimated.</p></section>`);
     const history=el(`<section class="coach-card"><h2>Imported Apple Health history</h2><p>${all.length?`Imported ${all.length} workouts · ${Math.round(totalMinutes)} total workout minutes.`:'No historical Apple Health workouts imported yet. Visit Swimming to import export.xml.'}</p><div class="coach-recommendations"></div></section>`);const list=history.querySelector('.coach-recommendations');Object.entries(byType).sort((a,b)=>b[1]-a[1]).forEach(([name,count])=>{const row=el(`<article class="coach-rec"><strong></strong><span></span></article>`);row.querySelector('strong').textContent=name;row.querySelector('span').textContent=count+' workouts';list.appendChild(row);});
     const milestones=el(`<section class="coach-card"><h2>Hey, You're Doing This!</h2><p>Celebrate verified progress: completed workouts, new exercise bests, swimming endurance, Zone 2 minutes, and Pilates attendance. The app will not invent achievements when records are missing.</p><div class="coach-callout">Your historical activity is a baseline, not a score. Progress is measured against your own previous performance.</div></section>`);content.append(card,history,milestones);
   } else {

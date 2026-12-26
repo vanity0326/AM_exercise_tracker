@@ -1,0 +1,1 @@
+Version 83: Apple Health XML import, duplicate-safe workout ingestion, Apple-provided workout heart-rate zone display, updated zone snapshot from later imports, automatic swim history entries, and a clearer Coach interface. Historical workout zone results are preserved.

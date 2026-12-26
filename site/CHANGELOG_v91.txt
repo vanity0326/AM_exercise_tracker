@@ -1,0 +1,13 @@
+Version 91 — Routine archive persistence fix
+
+- Fixed routine archiving so archived routines remain archived after reload and remote synchronization.
+- Added an explicit archived/restored state marker and retained an empty active-key tombstone to prevent routine-template migration from recreating archived routines.
+- Updated library snapshot merging to preserve state markers and explicit empty routine values across devices.
+- Updated routine-template migration to skip archived routines.
+- Kept archived routine exercise definitions intact and restored them without changing completed workout history.
+- Preserved compatibility with Version 90 array-based archive markers.
+
+Validation:
+- JavaScript syntax check passed.
+- Archive/restore state and snapshot merge regression tests passed.
+- ZIP integrity check passed.

@@ -1,5 +1,5 @@
 // ---------- Data ----------
-const APP_VERSION = "v90";
+const APP_VERSION = "v91";
 // Day "type" is now something you assign per date from the Log tab,
 // not a fixed weekly rotation. Every loggable day works identically — its
 // own exercise list, bank-integrated add/edit, circuits, and an optional
@@ -146,6 +146,7 @@ function migrateRoutineTemplates() {
   const keys = new Set([...DAYS.filter(d => d.loggable).map(d => d.id), ...DAYS.filter(d => d.loggable).map(d => finisherKey(d.id)), ...Object.keys(library)]);
   let libraryChanged = false, logsChanged = false;
   for (const key of keys) {
+    if (isRoutineArchived(key)) continue;
     if (Array.isArray(library[key]) && library[key].length) continue;
     const candidates = Object.entries(logs).filter(([, day]) => Array.isArray(day?.lists?.[key]) && day.lists[key].length).sort((a,b) => a[0].localeCompare(b[0]));
     if (candidates.length) {
@@ -347,20 +348,22 @@ function chooseLibrarySnapshot(remoteLibrary, localLibrary, remoteRevision, loca
   const localRevisions = localKeyRevisions || {};
   const merged = {};
   const keys = new Set([...Object.keys(remote), ...Object.keys(local)]);
+  const present = value => value !== undefined && value !== null;
+  const clone = value => value === undefined ? [] : structuredClone(value);
   for (const key of keys) {
-    const remoteList = Array.isArray(remote[key]) ? remote[key] : [];
-    const localList = Array.isArray(local[key]) ? local[key] : [];
-    const remoteKeyRevision = Number(remoteRevisions[key]) || (remoteList.length ? remoteVersion : 0);
-    const localKeyRevision = Number(localRevisions[key]) || (localList.length ? localVersion : 0);
+    const remoteValue = remote[key];
+    const localValue = local[key];
+    const remoteKeyRevision = Number(remoteRevisions[key]) || (present(remoteValue) ? remoteVersion : 0);
+    const localKeyRevision = Number(localRevisions[key]) || (present(localValue) ? localVersion : 0);
     const takeLocal = localKeyRevision > remoteKeyRevision || (localKeyRevision === remoteKeyRevision && preferLocalOnTie);
-    if (!remoteKeyRevision && !localKeyRevision && remoteList.length !== localList.length) {
-      merged[key] = (localList.length ? local : remote)[key];
+    if (!remoteKeyRevision && !localKeyRevision && JSON.stringify(remoteValue) !== JSON.stringify(localValue)) {
+      merged[key] = clone(present(localValue) ? localValue : remoteValue);
     } else {
-      merged[key] = (takeLocal ? local : remote)[key] ?? [];
+      merged[key] = clone(takeLocal ? localValue : remoteValue);
     }
   }
   const revisions = {};
-  for (const key of keys) revisions[key] = Math.max(Number(remoteRevisions[key]) || (Array.isArray(remote[key]) && remote[key].length ? remoteVersion : 0), Number(localRevisions[key]) || (Array.isArray(local[key]) && local[key].length ? localVersion : 0));
+  for (const key of keys) revisions[key] = Math.max(Number(remoteRevisions[key]) || (present(remote[key]) ? remoteVersion : 0), Number(localRevisions[key]) || (present(local[key]) ? localVersion : 0));
   return {library:merged, revision:Math.max(remoteVersion, localVersion), keyRevisions:revisions};
 }
 function canonicalDayDesignationId(dayId) {
@@ -899,21 +902,34 @@ function renderTabs() {
 }
 
 function archivedRoutineKey(key) { return `__archived_routine__${key}`; }
-function isRoutineArchived(key) { return Array.isArray(library[archivedRoutineKey(key)]); }
+function isRoutineArchived(key) {
+  const marker = library[archivedRoutineKey(key)];
+  // Version 91 stores an explicit state marker. The array check keeps older
+  // Version 90 archive records readable during migration.
+  return Array.isArray(marker) || marker?.status === "archived";
+}
+function archivedRoutineItems(key) {
+  const marker = library[archivedRoutineKey(key)];
+  return Array.isArray(marker) ? marker : (marker?.status === "archived" && Array.isArray(marker.items) ? marker.items : []);
+}
 function archiveRoutine(key) {
-  if (!Array.isArray(library[key])) return;
+  if (!Array.isArray(library[key]) || isRoutineArchived(key)) return;
   if (!confirm(`Archive ${listLabel(key)}? Existing workout history will be preserved. This routine will no longer be available for new plans.`)) return;
-  library[archivedRoutineKey(key)] = library[key].map(x => ({...x}));
-  delete library[key];
+  library[archivedRoutineKey(key)] = { status:"archived", items:library[key].map(x => structuredClone(x)), archivedAt:new Date().toISOString() };
+  // Keep an explicit empty active template as a tombstone. Removing the key
+  // allowed sync/default migration to resurrect the previous routine.
+  library[key] = [];
   if (state.routineBuilderListKey === key) state.routineBuilderListKey = dayDesignations.find(d=>d.loggable&&!isRoutineArchived(d.id))?.id || "upper";
   saveLibrary(library); render();
 }
 function restoreRoutine(key) {
   const archived = archivedRoutineKey(key);
-  if (!Array.isArray(library[archived])) return;
+  if (!isRoutineArchived(key)) return;
   if (Array.isArray(library[key]) && library[key].length && !confirm(`A current ${listLabel(key)} already exists. Replace it with the archived routine?`)) return;
-  library[key] = library[archived].map(x => ({...x}));
-  delete library[archived];
+  library[key] = archivedRoutineItems(key).map(x => structuredClone(x));
+  // Keep a versioned restored marker so remote sync cannot resurrect a stale
+  // archived marker from another device or an older snapshot.
+  library[archived] = { status:"restored", restoredAt:new Date().toISOString() };
   saveLibrary(library); render();
 }
 function renderRoutines() {
@@ -934,10 +950,10 @@ function renderRoutines() {
   const archiveActions = el(`<div class="modal-actions"><button type="button" class="btn-secondary" id="archive-routine">Archive this routine</button></div>`);
   archiveActions.querySelector("button").onclick = () => archiveRoutine(listKey);
   wrap.querySelector("#routine-builder-summary").appendChild(archiveActions);
-  const archivedKeys = Object.keys(library).filter(k=>k.startsWith("__archived_routine__"));
+  const archivedKeys = Object.keys(library).filter(k=>k.startsWith("__archived_routine__") && isRoutineArchived(k.replace("__archived_routine__","")));
   const archivedPanel = el(`<section class="coach-card" style="margin-top:18px"><h3>Archived Routines</h3><p class="field-hint">Archived routines are kept here and are unavailable for new plans until restored. Existing workout history is unchanged.</p><div class="archived-routine-list"></div></section>`);
   const archivedList = archivedPanel.querySelector(".archived-routine-list");
-  archivedKeys.forEach(archivedKey=>{ const key=archivedKey.replace("__archived_routine__",""); const row=el(`<article class="coach-rec"><strong></strong><span></span><button type="button" class="btn-secondary">Restore</button></article>`); row.querySelector("strong").textContent=listLabel(key); row.querySelector("span").textContent=`${library[archivedKey].length} exercises`; row.querySelector("button").onclick=()=>restoreRoutine(key); archivedList.appendChild(row); });
+  archivedKeys.forEach(archivedKey=>{ const key=archivedKey.replace("__archived_routine__",""); const row=el(`<article class="coach-rec"><strong></strong><span></span><button type="button" class="btn-secondary">Restore</button></article>`); row.querySelector("strong").textContent=listLabel(key); row.querySelector("span").textContent=`${archivedRoutineItems(key).length} exercises`; row.querySelector("button").onclick=()=>restoreRoutine(key); archivedList.appendChild(row); });
   if (!archivedKeys.length) archivedList.appendChild(el(`<p class="field-hint">No archived routines.</p>`));
   wrap.appendChild(archivedPanel);
   const list = Array.isArray(library[listKey]) ? library[listKey] : [];

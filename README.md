@@ -24,3 +24,6 @@ No deployment is performed by generating this ZIP. Use the existing GitHub Deskt
 
 ## Known limitations
 This release imports workout summaries, heart-rate statistics and workout-zone groups available in `export.xml`. It does not import GPX route tracks or every standalone Apple Health sample. A date/activity match is a presentation link, not destructive data merging; both original source records remain stored.
+
+
+Version 91 routine archive fix: archive state now persists across reloads and remote library merges, archived templates are excluded from routine migration, and restore reinstates the saved routine without changing workout history.

@@ -1,18 +1,35 @@
-# AM Exercise Tracker — Version 78
+# Toni's Total Training Tracker — Version 82
 
-Netlify publishes the static app from `site/` and functions from `netlify/functions/`.
+The repository contains the Version 82 tracker application and its Netlify deployment configuration.
 
-## Version 78
+## Repository layout
 
-- The Log tab lets you choose a day type directly when a date has no planned activity, then loads that type's saved routine.
-- The Routines tab shows the exercise count and full contents of each saved routine and finisher. Existing exercises can be modified with Edit; Add exercise is for new items.
-- The Log tab identifies when an unlogged date has an empty date-specific list but a populated reusable routine and offers to load the saved routine for that date.
-- Routine Builder edits update reusable templates for future workouts. Logged days remain snapshots, and Log still supports editing an individual workout.
-- Upper B and Lower B are removed from day-type choices. Existing B-day assignments and bank designations map to Upper Lift or Lower Lift while preserving history.
-- Clears dated schedules from November 27, 2026 onward, including per-date routine and finisher lists and incomplete class assignments. Completed set details, notes, and class history are retained.
-- Retains set editing and weight carryover, the Classes type filter, automatic class-to-History transfer, flexible routines, sync, full JSON backup/restore, Progress, and existing tracker tools.
-- Keeps the separate holiday plan available as a PDF. The Body Progress page is not published in the Exercise Tracker; the separate `/api/body` endpoint remains available.
+- `site/` — the published web application: tracker, planner pages, styles, scripts, PWA manifest, service worker, bundled history seed, and app icons.
+- `netlify/functions/` — Netlify Functions for shared data and reminder-related endpoints.
+- `netlify.toml` — configures Netlify to publish `site/` and load functions from `netlify/functions/`.
+- `package.json` — declares the Netlify Blobs dependency used by the functions.
 
-## Deployment
+## Deploy with Netlify
 
-Deploy from the repository root using `netlify.toml`. No build command is required because `site/` is already populated. Keep `netlify/functions/` as the functions directory. `/api/data` is handled by `data.mjs`; `/api/body` remains a separate handler.
+Keep this repository connected to the existing Netlify site. The included `netlify.toml` sets the publish directory to `site` and the functions directory to `netlify/functions`.
+
+When updating the deployment, retain the existing Netlify environment variables and the existing Netlify Blobs store. Do not create a new Netlify site or clear the existing data store.
+
+## Local development
+
+Use Node.js and run:
+
+```bash
+npm install
+npx netlify-cli dev
+```
+
+Open the local URL reported by Netlify CLI.
+
+## Backups
+
+Use the application's **History → Backup / Restore** control to download a full JSON backup. Keep a separate copy of that file. The CSV export is useful for workout-history records but is not a substitute for the full JSON backup.
+
+## Version notes
+
+This clean repository keeps one current README instead of individual historical changelog and deployment-note files. Required application pages, scripts, icons, bundled history data, and Netlify functions are retained.

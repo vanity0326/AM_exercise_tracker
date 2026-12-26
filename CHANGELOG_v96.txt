@@ -1,10 +1,9 @@
-# Version 96 — critical rendering and release consistency
+Version 96 — rendering diagnostics and safe loading
 
-- Corrected the app version label and APP_VERSION constant to v96.
-- Updated HTML stylesheet and script cache-busting references to v96.
-- Updated the service-worker cache name and precache URLs to v96.
-- Added a global runtime-error fallback so a fatal startup exception is visible rather than presenting a blank beige page.
-- Preserved existing storage keys and data formats; no local data migration or deletion is performed by this release.
-- Carries forward the v94 routine archive/delete changes.
+- Added a per-tab render error boundary with visible technical details and retry.
+- Improved global startup error reporting so failures are not hidden by a partially rendered app shell.
+- Normalized Coach store collection/object fields defensively while preserving existing valid data.
+- Scoped service-worker fetch cache lookups to the current v96 cache, preventing stale assets from other caches from being served.
+- Confirmed app version, APP_VERSION, HTML asset references, service-worker cache, documentation, and package folder all identify v96.
 
-Validation: JavaScript syntax, asset/version consistency, ZIP integrity, and headless browser smoke test.
+Validation: JavaScript syntax and package integrity checks. Interactive browser testing remains unavailable in this environment; the diagnostic panel is intended to expose the exact runtime error if a section still fails.

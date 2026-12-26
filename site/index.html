@@ -20,8 +20,14 @@
     (function(){
       function showStartupError(message){
         var root=document.getElementById("app");
-        if(!root || root.children.length) return;
-        root.innerHTML='<main style="max-width:760px;margin:10vh auto;padding:24px;font:16px system-ui;color:#332b1b;background:#fffaf0;border:1px solid #dfd2a8;border-radius:14px"><h1>Tracker could not finish loading</h1><p>Your saved data has not been intentionally deleted. Please do not clear browser data.</p><details><summary>Technical details</summary><pre style="white-space:pre-wrap">'+String(message).replace(/[&<>]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;"}[c]})+'</pre></details></main>';
+        if(!root) return;
+        var existing=root.querySelector('[data-startup-error]');
+        if(existing) return;
+        var panel=document.createElement('main'); panel.setAttribute('data-startup-error','');
+        panel.style.cssText='max-width:760px;margin:10vh auto;padding:24px;font:16px system-ui;color:#332b1b;background:#fffaf0;border:1px solid #dfd2a8;border-radius:14px';
+        var heading=document.createElement('h1'); heading.textContent='Tracker encountered a loading error';
+        var note=document.createElement('p'); note.textContent='Your saved data has not been intentionally deleted. Please do not clear browser data.';
+        var details=document.createElement('details'), summary=document.createElement('summary'), pre=document.createElement('pre'); summary.textContent='Technical details'; pre.style.whiteSpace='pre-wrap'; pre.textContent=String(message); details.append(summary,pre); panel.append(heading,note,details); root.append(panel);
       }
       window.addEventListener("error",function(e){showStartupError(e.message||"Script loading error");});
       window.addEventListener("unhandledrejection",function(e){showStartupError(e.reason&&e.reason.message||e.reason||"Startup promise failed");});

@@ -833,22 +833,32 @@ function render() {
   app.innerHTML = "";
   app.classList.toggle("app-overview-mode", state.tab === "overview");
   app.classList.toggle("app-week-overview-mode", state.tab === "overview" && state.overviewMode === "week");
-  app.appendChild(renderHeader());
-  app.appendChild(renderOfflineBanner());
-  app.appendChild(renderTabs());
-
-  if (state.tab === "overview") app.appendChild(renderOverview());
-  if (state.tab === "readiness") app.appendChild(renderReadinessPage());
-  if (state.tab === "plan") app.appendChild(renderPlan());
-  if (state.tab === "today") app.appendChild(renderToday());
-  if (state.tab === "run") app.appendChild(renderRun());
-  if (state.tab === "history") app.appendChild(renderHistory());
-  if (state.tab === "classes") app.appendChild(renderClasses());
-  if (state.tab === "progress") app.appendChild(renderProgress());
-  if (state.tab === "coach") app.appendChild(renderTrainingCoach());
-  if (state.tab === "routines") app.appendChild(renderRoutines());
-
-  if (state.tab === "today" && selectedDayInfo()) app.appendChild(renderFab());
+  try {
+    app.appendChild(renderHeader());
+    app.appendChild(renderOfflineBanner());
+    app.appendChild(renderTabs());
+    let page = null;
+    if (state.tab === "overview") page = renderOverview();
+    else if (state.tab === "readiness") page = renderReadinessPage();
+    else if (state.tab === "plan") page = renderPlan();
+    else if (state.tab === "today") page = renderToday();
+    else if (state.tab === "run") page = renderRun();
+    else if (state.tab === "history") page = renderHistory();
+    else if (state.tab === "classes") page = renderClasses();
+    else if (state.tab === "progress") page = renderProgress();
+    else if (state.tab === "coach") page = renderTrainingCoach();
+    else if (state.tab === "routines") page = renderRoutines();
+    if (page) app.appendChild(page);
+    if (state.tab === "today" && selectedDayInfo()) app.appendChild(renderFab());
+  } catch (error) {
+    console.error(`Tracker render failed on ${state.tab}:`, error);
+    const panel = document.createElement("section");
+    panel.className = "tracker-render-error";
+    panel.innerHTML = '<h2>This section could not load</h2><p>Your saved tracker data has not been intentionally deleted. Do not clear browser data.</p><details><summary>Technical details</summary><pre></pre></details><button type="button" class="btn-secondary">Retry section</button>';
+    panel.querySelector("pre").textContent = `${state.tab}: ${error?.stack || error?.message || String(error)}`;
+    panel.querySelector("button").onclick = () => render();
+    app.appendChild(panel);
+  }
 }
 
 function renderOfflineBanner() {
@@ -3099,6 +3109,12 @@ function coachLoad() {
   } catch { return {}; }
 }
 let coachData = coachLoad();
+if (!coachData || typeof coachData !== "object" || Array.isArray(coachData)) coachData = {};
+coachData.healthWorkouts = Array.isArray(coachData.healthWorkouts) ? coachData.healthWorkouts : [];
+coachData.swims = Array.isArray(coachData.swims) ? coachData.swims : [];
+coachData.readiness = coachData.readiness && typeof coachData.readiness === "object" ? coachData.readiness : {};
+coachData.commitments = Array.isArray(coachData.commitments) ? coachData.commitments : [];
+coachData.exerciseChecks = coachData.exerciseChecks && typeof coachData.exerciseChecks === "object" ? coachData.exerciseChecks : {};
 function coachSave() { localStorage.setItem(COACH_STORE_KEY, JSON.stringify(coachData)); }
 function coachDate() { return state.selectedDate || todayISO(); }
 function coachWeekStart(date) { return overviewWeekStart(date); }

@@ -1,13 +1,7 @@
-# Toni's Total Training Tracker — Version 96
+# Total Transformation Tracker — Version 96
 
-This package is a local project release. It has not been deployed.
+This is the Version 96 project package. The visible app version, JavaScript APP_VERSION, HTML asset query strings, and service-worker cache name are all v96.
 
-## Important data protection
-- Existing browser storage keys and backup formats are unchanged.
-- This release does not clear local storage or overwrite the user's backup.
-- Keep the December 26, 2026 backup as a separate recovery copy.
+Version 96 adds per-section rendering error boundaries and diagnostics for History, Progress, and Coach; normalizes optional Coach store fields without deleting stored records; and limits service-worker cache reads to the current release cache. Routine archive/delete behavior from prior revisions is retained.
 
-## Version consistency
-The displayed version, APP_VERSION, HTML asset references, service-worker cache, documentation, and package folder all identify v96.
-
-See CHANGELOG_v96.txt for changes and validation notes.
+No deployment is included or performed. Test locally and preserve the existing tracker backup before replacing any live files.

@@ -1,5 +1,5 @@
 // ---------- Data ----------
-const APP_VERSION = "v87";
+const APP_VERSION = "v88";
 // Day "type" is now something you assign per date from the Log tab,
 // not a fixed weekly rotation. Every loggable day works identically — its
 // own exercise list, bank-integrated add/edit, circuits, and an optional
@@ -1404,8 +1404,12 @@ function overviewDayLabel(date) {
   const plannedId = day.plan?.primary === "run" ? marathonDesignationId() : {upper:"upper", "upper-b":"upper-b", lower:"lower", "lower-b":"lower-b", core:"core",mob:"mobility",pilates:"pilates",rest:"rest",cardio:"cardio","lu-core":"core","lu-mob":"mobility","lu-rest":"rest"}[day.plan?.primary];
   const plannedIdResolved = plannedId || (DAYS.find(d => d.id === day.plan?.primary || d.primaryValue === day.plan?.primary)?.id) || null;
   const planned = plannedIdResolved ? atAGlanceDayLabel(DAYS.find(d => d.id === plannedIdResolved)?.label || planOptionLabel(day.plan.primary,day.plan)) : (day.plan?.primary ? planOptionLabel(day.plan.primary,day.plan) : null);
-  const actual = dayLogHasRealData(day,date) && day.dayId ? atAGlanceDayLabel(dayDesignationLabel(day.dayId)) : null;
-  const primary = actual && planned && actual !== planned ? `Logged: ${actual} · Planned: ${planned}` : (actual && !planned ? `Logged: ${actual}` : (actual || planned || (day.dayId ? atAGlanceDayLabel(dayDesignationLabel(day.dayId)) : null)));
+  // A stored dayId can be a stale/default Log selection, not a planned or
+  // completed workout. Only show it as an actual activity when real workout
+  // data exists; otherwise At a Glance must reflect the Plan field alone.
+  const hasLoggedActivity = dayLogHasRealData(day,date);
+  const actual = hasLoggedActivity && day.dayId ? atAGlanceDayLabel(dayDesignationLabel(day.dayId)) : null;
+  const primary = actual && planned && actual !== planned ? `Logged: ${actual} · Planned: ${planned}` : (actual || planned || null);
   const extra = day.plan?.levelup ? planOptionLabel(day.plan.levelup, day.plan) : "";
   return [primary,extra].filter(Boolean).join(" · ") || null;
 }

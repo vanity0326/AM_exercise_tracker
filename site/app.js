@@ -1,5 +1,5 @@
 // ---------- Data ----------
-const APP_VERSION = "v88";
+const APP_VERSION = "v89";
 // Day "type" is now something you assign per date from the Log tab,
 // not a fixed weekly rotation. Every loggable day works identically — its
 // own exercise list, bank-integrated add/edit, circuits, and an optional
@@ -2501,24 +2501,67 @@ function applyProgression(exId, listKeyHint = null) {
   render();
 }
 
-// ---- History tab ----
+// ---- History tab: unified manual + Apple Health timeline ----
+function coachManualHistoryCategory(date, dayLog) {
+  const raw = [effectiveHistoryDayLabel(date, dayLog), dayLog?.plan?.primary || '', dayLog?.dayId || ''].join(' ').toLowerCase();
+  if (/swim/.test(raw)) return 'Swimming';
+  if (/strength|upper|lower|lift|push|pull|leg/.test(raw)) return 'Strength';
+  if (/walk/.test(raw)) return 'Walking';
+  if (/run/.test(raw)) return 'Running';
+  if (/cycle|bike/.test(raw)) return 'Cycling';
+  if (/elliptical/.test(raw)) return 'Elliptical';
+  if (/pilates/.test(raw)) return 'Pilates';
+  if (/yoga/.test(raw)) return 'Yoga';
+  if (/stair/.test(raw)) return 'StairMaster';
+  return null;
+}
+function coachAppleWorkoutLabel(w) {
+  const names = {Strength:'Strength training',Swimming:'Swimming',Walking:'Walking',Running:'Running',Cycling:'Cycling',Elliptical:'Elliptical',Pilates:'Pilates',Yoga:'Yoga',StairMaster:'Stair climbing'};
+  return names[w.category] || w.category || 'Apple Health workout';
+}
+function coachAppleWorkoutDetails(w) {
+  const bits = [`${Number(w.minutes || 0).toFixed(1)} min`];
+  if (w.avgHR) bits.push(`Avg HR ${Math.round(w.avgHR)} bpm`);
+  if (w.maxHR) bits.push(`Max HR ${Math.round(w.maxHR)} bpm`);
+  if (w.source) bits.push(`Source: ${w.source}`);
+  return bits.join(' · ');
+}
 function renderHistory() {
-  const wrap = document.createElement("div");
+  const wrap = document.createElement('div');
   const today = todayISO();
+  const healthWorkouts = (coachData.healthWorkouts || []).filter(w => w.date && w.date <= today);
+  const manualSwims = (coachData.swims || []).filter(w => !w.healthImport && w.date && w.date <= today);
   const dates = [...new Set([
-    ...Object.keys(logs).filter((d) => d <= today && dayLogHasRealData(logs[d], d)),
-    ...runDatesWithData().filter((d) => d <= today),
+    ...Object.keys(logs).filter(d => d <= today && dayLogHasRealData(logs[d], d)),
+    ...runDatesWithData().filter(d => d <= today),
+    ...healthWorkouts.map(w => w.date),
+    ...manualSwims.map(w => w.date)
   ])].sort().reverse();
 
-  const exportBtn = el(`<button class="summary-btn" style="margin-bottom:14px;">⬇ Export CSV</button>`);
-  exportBtn.onclick = openExportModal;
-  wrap.appendChild(exportBtn);
-  const backupBtn = el(`<button class="summary-btn" style="margin:0 0 14px 8px;">Backup / Restore</button>`);
-  backupBtn.onclick = openBackupRestoreModal;
-  wrap.appendChild(backupBtn);
-  const historicAddBtn = el(`<button class="summary-btn" style="margin:0 0 14px 8px;">+ Add Past Class</button>`);
-  historicAddBtn.onclick = openHistoricClassEntry;
-  wrap.appendChild(historicAddBtn);
+  const importCard = el(`<section class="coach-card history-health-import"><h2>Import Apple Health history</h2><p>Choose your full Apple Health export ZIP or an extracted export.xml. Processing happens on this device. Existing workouts are recognized and not imported twice.</p><label>Apple Health export (.zip or .xml)<input id="history-health-file" type="file" accept=".zip,.xml,application/zip,text/xml,application/xml"></label><div class="coach-callout" id="history-health-result">${coachData.healthImport ? `Last import: ${coachData.healthImport.workouts} new workouts · ${coachData.healthImport.scanned || 0} scanned · ${coachData.healthImport.enriched || 0} enriched.` : 'No Apple Health import recorded yet.'}</div></section>`);
+  importCard.querySelector('#history-health-file').onchange = async e => {
+    const file = e.target.files?.[0]; if (!file) return;
+    const result = importCard.querySelector('#history-health-result');
+    try {
+      result.textContent = 'Reading Apple Health export locally…';
+      const out = await coachImportHealthFile(file, (bytes, total, count) => {
+        result.textContent = /\.zip$/i.test(file.name || '') ? `Expanding and reading locally · ${(bytes/1024/1024).toFixed(0)} MB processed · ${count.toLocaleString()} workouts found…` : `Reading ${(bytes/1024/1024).toFixed(0)} MB · ${count.toLocaleString()} workouts found…`;
+      });
+      result.textContent = `Import complete: ${out.workouts} new workouts · ${out.enriched} enriched · ${out.total} total Apple Health workouts available. ${out.zoneWorkouts} contain heart-rate zone details.`;
+      render();
+    } catch (err) {
+      console.error(err);
+      result.textContent = `Import could not be completed: ${err.message || 'unsupported or damaged export'}. Your existing records were not replaced.`;
+    }
+  };
+  wrap.appendChild(importCard);
+
+  const exportBtn = el(`<button class="summary-btn" style="margin:0 8px 14px 0;">⬇ Export CSV</button>`);
+  exportBtn.onclick = openExportModal; wrap.appendChild(exportBtn);
+  const backupBtn = el(`<button class="summary-btn" style="margin:0 8px 14px 0;">Backup / Restore</button>`);
+  backupBtn.onclick = openBackupRestoreModal; wrap.appendChild(backupBtn);
+  const historicAddBtn = el(`<button class="summary-btn" style="margin:0 8px 14px 0;">+ Add Past Class</button>`);
+  historicAddBtn.onclick = openHistoricClassEntry; wrap.appendChild(historicAddBtn);
   const missingToggle = el(`<label style="display:block;margin:0 0 12px"><input type="checkbox" id="cl-missing-filter"> Show only workouts missing a class</label>`);
   missingToggle.querySelector('input').onchange = () => {
     const only = missingToggle.querySelector('input').checked;
@@ -2527,83 +2570,89 @@ function renderHistory() {
   wrap.appendChild(missingToggle);
 
   if (dates.length === 0) {
-    wrap.appendChild(el(`<div class="empty-state">No sessions logged yet.</div>`));
+    wrap.appendChild(el(`<div class="empty-state">No sessions logged yet. Import Apple Health history above to add watch-recorded workouts.</div>`));
     return wrap;
   }
 
   const exMap = allExercises();
-  dates.forEach((date) => {
+  dates.forEach(date => {
     const dayLog = logs[date] || { entries: {} };
+    const dayHealth = healthWorkouts.filter(w => w.date === date).slice().sort((a,b) => (a.start || '').localeCompare(b.start || ''));
+    const dayManualSwims = manualSwims.filter(w => w.date === date);
     const runLine = runHistoryLine(date);
     const effectiveLabel = effectiveHistoryDayLabel(date, dayLog);
-    const dayInfo = DAYS.find((d) => d.id === dayLog.dayId);
-    const marathonDayInfo = dayLog.plan?.primary === "run" || runLine
-      ? DAYS.find((d) => d.id === marathonDesignationId())
-      : null;
-    const dayLabels = [...new Set([
-      effectiveLabel,
-      marathonDayInfo && marathonDayInfo.id !== dayInfo?.id ? marathonDayInfo.label : "",
-      runLine ? "Run" : "",
-    ].filter(Boolean))].join(" + ");
-    const card = el(`
-      <div class="hist-card">
-        <div class="hist-card-top">
-          <span class="date">${fmtDate(date)}</span>
-          <span class="day">${dayLabels}</span>
-        </div>
-      </div>
-    `);
-    if (runLine) card.appendChild(el(runLine));
+    const dayInfo = DAYS.find(d => d.id === dayLog.dayId);
+    const marathonDayInfo = dayLog.plan?.primary === 'run' || runLine ? DAYS.find(d => d.id === marathonDesignationId()) : null;
+    const dayLabels = [...new Set([effectiveLabel, marathonDayInfo && marathonDayInfo.id !== dayInfo?.id ? marathonDayInfo.label : '', runLine ? 'Run' : ''].filter(Boolean))].join(' + ');
+    const card = el(`<div class="hist-card"><div class="hist-card-top"><span class="date">${fmtDate(date)}</span><span class="day">${safeText(dayLabels || (dayHealth.length ? 'Apple Health activity' : 'Workout'))}</span></div></div>`);
+
+    const manualDetails = el(`<details class="hist-source-details"><summary>Manual tracker details</summary><div class="hist-source-body"></div></details>`);
+    const manualBody = manualDetails.querySelector('.hist-source-body');
+    let hasManual = false;
+    if (runLine) { manualBody.appendChild(el(runLine)); hasManual = true; }
     Object.entries(dayLog.entries || {}).forEach(([exId, entry]) => {
       const ex = dayLog.completedExercises?.[exId] || exMap[exId];
       if (!ex || !entryHasData(entry)) return;
-      const designation = loggedExerciseDesignation(date,exId);
-      const designationTag = designation ? ` <span class="hist-ex-designation">${safeText(dayDesignationLabel(designation))}</span>` : "";
+      hasManual = true;
+      const designation = loggedExerciseDesignation(date, exId);
+      const designationTag = designation ? ` <span class="hist-ex-designation">${safeText(dayDesignationLabel(designation))}</span>` : '';
       const unit = exUnitLabel(ex);
-      const setStr = entry.sets.map((s, i) => {
-        if (s.reps == null) return "–";
-        const prefix = isZoneTracked(ex) ? `Z${i + 1}: ` : "";
-        return ex.trackType === "weight" ? `${s.weight}×${s.reps}` : `${prefix}${s.reps}${unit === "sec" ? "s" : " " + unit}`;
-      }).join(", ");
-      const totalStr = isZoneTracked(ex)
-        ? ` (Total: ${entry.sets.reduce((sum, s) => sum + (s.reps || 0), 0)} min)`
-        : "";
-      card.appendChild(el(`<div class="hist-line"><b>${ex.name}:</b>${designationTag} ${setStr}${totalStr}</div>`));
+      const setStr = (entry.sets || []).map((set, i) => {
+        if (set.reps == null) return '–';
+        const prefix = isZoneTracked(ex) ? `Z${i + 1}: ` : '';
+        return ex.trackType === 'weight' ? `${set.weight}×${set.reps}` : `${prefix}${set.reps}${unit === 'sec' ? 's' : ' ' + unit}`;
+      }).join(', ');
+      const totalStr = isZoneTracked(ex) ? ` (Total: ${(entry.sets || []).reduce((sum, set) => sum + (set.reps || 0), 0)} min)` : '';
+      manualBody.appendChild(el(`<div class="hist-line"><b>${safeText(ex.name)}:</b>${designationTag} ${safeText(setStr + totalStr)}</div>`));
     });
-    // Show only classes actually associated with a saved workout session.
-    // A class existing in the library alone never counts as completed.
     const completedClassSessions = dayLog.classSessions || {};
     const shownClassKeys = new Set();
     Object.entries(completedClassSessions).forEach(([exerciseId, session]) => {
       if (!session?.classId || !classSessionHasCompletion(exerciseId, session, dayLog, date)) return;
       const completedClass = classFor(session.classId);
-      const classKey = `${session.classId}|${bankKey(session.exerciseName || exMap[exerciseId]?.name || "")}`;
+      const classKey = `${session.classId}|${bankKey(session.exerciseName || exMap[exerciseId]?.name || '')}`;
       if (shownClassKeys.has(classKey)) return;
-      shownClassKeys.add(classKey);
-      if (!completedClass) return;
+      shownClassKeys.add(classKey); if (!completedClass) return;
+      hasManual = true;
       const exercise = exMap[exerciseId];
       const exerciseName = session.exerciseName || exercise?.name || '';
-      const summary = el(`<div class="cl-completed-summary" aria-label="Completed guided class">
-        <span class="cl-completed-check" aria-hidden="true">✓</span>
-        <div class="cl-completed-text">
-          <strong>${safeText(classLabel(completedClass))}</strong>
-          <small>${safeText([exerciseName, completedClass.platform, 'Class completed'].filter(Boolean).join(' · '))}</small>
-        </div>
-      </div>`);
-      card.appendChild(summary);
+      manualBody.appendChild(el(`<div class="cl-completed-summary" aria-label="Completed guided class"><span class="cl-completed-check" aria-hidden="true">✓</span><div class="cl-completed-text"><strong>${safeText(classLabel(completedClass))}</strong><small>${safeText([exerciseName, completedClass.platform, 'Class completed'].filter(Boolean).join(' · '))}</small></div></div>`));
     });
-    if (dayLog.note) {
-      card.appendChild(el(`<div class="hist-line"><b>Notes:</b> ${dayLog.note}</div>`));
-    }
-    if (dayLog.finisherNote) {
-      card.appendChild(el(`<div class="hist-line"><b>🏃 Cardio Finisher:</b> ${dayLog.finisherNote}</div>`));
-    }
-    const histIds = Object.entries(dayLog.entries || {}).filter(([,e]) => entryHasData(e)).map(([id])=>id);
+    if (dayLog.note) { hasManual = true; manualBody.appendChild(el(`<div class="hist-line"><b>Notes:</b> ${safeText(dayLog.note)}</div>`)); }
+    if (dayLog.finisherNote) { hasManual = true; manualBody.appendChild(el(`<div class="hist-line"><b>🏃 Cardio Finisher:</b> ${safeText(dayLog.finisherNote)}</div>`)); }
+    dayManualSwims.forEach(sw => {
+      hasManual = true;
+      const parts = [`${Number(sw.minutes || 0).toFixed(1)} min`];
+      if (Number(sw.yards)) parts.push(`${Number(sw.yards).toLocaleString()} yd`);
+      if (Number(sw.zone2)) parts.push(`Zone 2 ${Number(sw.zone2).toFixed(1)} min`);
+      if (Number(sw.hr)) parts.push(`Avg HR ${Math.round(sw.hr)} bpm`);
+      manualBody.appendChild(el(`<div class="hist-line"><b>Manual swim:</b> ${safeText(parts.join(' · '))}${sw.notes ? ` <span>${safeText(sw.notes)}</span>` : ''}</div>`));
+    });
+    if (hasManual) card.appendChild(manualDetails);
+
+    // Pair only unambiguous same-date, same-activity records. Multiple possible watch matches stay visible and are flagged for review.
+    const manualCategory = dayManualSwims.length ? 'Swimming' : coachManualHistoryCategory(date, dayLog);
+    const sameCategory = manualCategory ? dayHealth.filter(w => w.category === manualCategory) : [];
+    const manualCountForCategory = manualCategory === 'Swimming' && dayManualSwims.length ? dayManualSwims.length : (hasManual ? 1 : 0);
+    dayHealth.forEach(w => {
+      const matched = hasManual && manualCategory === w.category && sameCategory.length === 1 && manualCountForCategory === 1;
+      const uncertain = hasManual && manualCategory === w.category && (sameCategory.length > 1 || manualCountForCategory > 1);
+      const details = el(`<details class="hist-source-details hist-apple-details"><summary>Apple Watch details · ${safeText(coachAppleWorkoutLabel(w))}${matched ? ' · linked to manual entry' : uncertain ? ' · possible match — review' : ''}</summary><div class="hist-source-body"></div></details>`);
+      const body = details.querySelector('.hist-source-body');
+      body.appendChild(el(`<div class="hist-line"><b>Activity:</b> ${safeText(coachAppleWorkoutLabel(w))}</div>`));
+      body.appendChild(el(`<div class="hist-line"><b>Duration:</b> ${safeText(coachAppleWorkoutDetails(w))}</div>`));
+      if (w.zones?.length) {
+        body.appendChild(el(`<div class="hist-line"><b>Heart-rate zones:</b> ${safeText(w.zones.map((z,i) => `Z${i+1} ${Number(z.minutes||0).toFixed(1)} min${z.min!=null?` (${Math.round(z.min)}–${z.max==null?'':Math.round(z.max)} bpm)`:''}`).join(' · '))}</div>`));
+      }
+      if (uncertain) body.appendChild(el(`<p class="coach-note">More than one Apple Watch workout of this type was recorded on this date. This record has not been automatically merged with the manual entry.</p>`));
+      card.appendChild(details);
+    });
+
+    const histIds = Object.entries(dayLog.entries || {}).filter(([,e]) => entryHasData(e)).map(([id]) => id);
     card.dataset.missingClass = String(histIds.some(id => !logs[date]?.classSessions?.[id]?.classId));
-    attachHistoryClassButtons(card, date, dayLog, exMap);
+    if (hasManual) attachHistoryClassButtons(card, date, dayLog, exMap);
     wrap.appendChild(card);
   });
-
   return wrap;
 }
 
@@ -2619,7 +2668,7 @@ function openBackupRestoreModal() {
   </div>`);
   let parsed = null;
   modal.querySelector('#backup-download').onclick = () => {
-    const payload = {format:'total-transformation-tracker-backup', version:APP_VERSION, exportedAt:new Date().toISOString(), library, libraryUpdatedAt, libraryKeyUpdatedAt, logs, bank, bankUpdatedAt, classes, dayDesignations, marathon};
+    const payload = {format:'total-transformation-tracker-backup', version:APP_VERSION, exportedAt:new Date().toISOString(), library, libraryUpdatedAt, libraryKeyUpdatedAt, logs, bank, bankUpdatedAt, classes, dayDesignations, marathon, coachData};
     const blob = new Blob([JSON.stringify(payload,null,2)], {type:'application/json'});
     const url = URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=`total-transformation-tracker-backup-${todayISO()}.json`; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
   };
@@ -2635,6 +2684,7 @@ function openBackupRestoreModal() {
     library={...structuredClone(DEFAULT_LIBRARY),...parsed.library}; libraryUpdatedAt=Math.max(Date.now(),Number(parsed.libraryUpdatedAt)||0); libraryKeyUpdatedAt={...(parsed.libraryKeyUpdatedAt||{})}; Object.keys(library).forEach(key=>{libraryKeyUpdatedAt[key]=libraryUpdatedAt;}); logs=parsed.logs || {}; bank=parsed.bank || {}; bankUpdatedAt=Math.max(Date.now(),Number(parsed.bankUpdatedAt)||0); classes=Array.isArray(parsed.classes)?parsed.classes:[];
     if (Array.isArray(parsed.dayDesignations)) { dayDesignations=normalizeDayDesignations(parsed.dayDesignations); refreshDayDefinitions(); }
     if (parsed.marathon) marathon={...structuredClone(DEFAULT_MARATHON),...parsed.marathon};
+    if (parsed.coachData && typeof parsed.coachData === 'object') { coachData = parsed.coachData; coachSave(); }
     localStorage.removeItem("iron-log-v77-schedules-cleared-from-2026-11-27");
     runV77Migrations(true);
     localStorage.setItem(LS_LIB,JSON.stringify(library)); localStorage.setItem(LS_LIBRARY_UPDATED_AT,String(libraryUpdatedAt)); localStorage.setItem(LS_LIBRARY_KEY_UPDATED_AT,JSON.stringify(libraryKeyUpdatedAt)); localStorage.setItem(LS_LOGS,JSON.stringify(logs)); localStorage.setItem(LS_BANK,JSON.stringify(bank)); localStorage.setItem(LS_BANK_UPDATED_AT,String(bankUpdatedAt));
@@ -2992,6 +3042,7 @@ function sharedWeeklyTrainingMetrics(date) {
   // sessions on a date already represented by a manual swim are not double-counted.
   const health = (coachData.healthWorkouts || []).filter(w => w.date >= start && w.date <= end);
   health.forEach(w => {
+    if (/strength/i.test(w.category || "")) strengthDates.add(w.date);
     if (/swim/i.test(w.category || "")) swimDates.add(w.date);
     if (/pilates/i.test(w.category || "")) pilatesDates.add(w.date);
     if (/walk/i.test(w.category || "")) walkDates.add(w.date);
@@ -3037,8 +3088,10 @@ function coachWeekCounts(date) {
   return {strength:m.strengthDays, swim:m.swimActivities, pilates:m.pilatesActivities, walk:m.walkingActivities};
 }
 function coachHealthType(type) {
-  const map={HKWorkoutActivityTypeSwimming:"Swimming",HKWorkoutActivityTypeTraditionalStrengthTraining:"Strength",HKWorkoutActivityTypeFunctionalStrengthTraining:"Strength",HKWorkoutActivityTypeWalking:"Walking",HKWorkoutActivityTypeElliptical:"Elliptical",HKWorkoutActivityTypeCycling:"Cycling",HKWorkoutActivityTypeStairs:"StairMaster",HKWorkoutActivityTypeStairClimbing:"StairMaster",HKWorkoutActivityTypePilates:"Pilates",HKWorkoutActivityTypeRunning:"Running",HKWorkoutActivityTypeYoga:"Yoga",HKWorkoutActivityTypeWaterFitness:"Water Fitness"};
-  return map[type] || null;
+  const map={HKWorkoutActivityTypeSwimming:"Swimming",HKWorkoutActivityTypeTraditionalStrengthTraining:"Strength",HKWorkoutActivityTypeFunctionalStrengthTraining:"Strength",HKWorkoutActivityTypeWalking:"Walking",HKWorkoutActivityTypeElliptical:"Elliptical",HKWorkoutActivityTypeCycling:"Cycling",HKWorkoutActivityTypeStairs:"StairMaster",HKWorkoutActivityTypeStairClimbing:"StairMaster",HKWorkoutActivityTypePilates:"Pilates",HKWorkoutActivityTypeRunning:"Running",HKWorkoutActivityTypeYoga:"Yoga",HKWorkoutActivityTypeWaterFitness:"Water Fitness",HKWorkoutActivityTypePreparationAndRecovery:"Warm-up / Recovery",HKWorkoutActivityTypeCooldown:"Cooldown",HKWorkoutActivityTypeCardioDance:"Cardio Dance",HKWorkoutActivityTypeHighIntensityIntervalTraining:"HIIT",HKWorkoutActivityTypeFlexibility:"Flexibility",HKWorkoutActivityTypeCoreTraining:"Core Training",HKWorkoutActivityTypeMindAndBody:"Mind & Body",HKWorkoutActivityTypeMixedCardio:"Mixed Cardio",HKWorkoutActivityTypeRowing:"Rowing",HKWorkoutActivityTypeKickboxing:"Kickboxing",HKWorkoutActivityTypeOther:"Other"};
+  if (map[type]) return map[type];
+  if (type && type.startsWith('HKWorkoutActivityType')) return type.slice('HKWorkoutActivityType'.length).replace(/([a-z])([A-Z])/g,'$1 $2');
+  return null;
 }
 function coachParseHealthWorkout(block) {
   const open=block.match(/^<Workout\b([^>]*)>/); if(!open)return null;
@@ -3060,19 +3113,80 @@ function coachParseHealthWorkout(block) {
   const hrMatch=block.match(/<WorkoutStatistics\b([^>]*HKQuantityTypeIdentifierHeartRate[^>]*)\/?\s*>/);
   const avg=hrMatch?Number(attr(hrMatch[1],'average'))||0:0;
   const max=hrMatch?Number(attr(hrMatch[1],'maximum'))||0:0;
-  return {id:'ah-'+[type,start,end].join('|'),date,category,minutes:Math.round(duration*10)/10,source:attr(a,'sourceName'),avgHR:avg,maxHR:max,zones};
+  return {id:'ah-'+[type,start,end].join('|'),date,start,end,category,minutes:Math.round(duration*10)/10,source:attr(a,'sourceName'),avgHR:avg,maxHR:max,zones};
+}
+async function coachAppleZipXmlStream(file) {
+  const tailStart = Math.max(0, file.size - 65557);
+  const tail = await file.slice(tailStart).arrayBuffer();
+  const view = new DataView(tail);
+  let eocd = -1;
+  for (let i = view.byteLength - 22; i >= 0; i--) { if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; } }
+  if (eocd < 0) throw new Error('ZIP directory was not found.');
+  const entries = view.getUint16(eocd + 10, true), directoryOffset = view.getUint32(eocd + 16, true);
+  if (entries === 0xffff || directoryOffset === 0xffffffff) throw new Error('ZIP64 Apple Health exports are not supported by this browser build.');
+  let cursor = directoryOffset;
+  for (let i = 0; i < entries; i++) {
+    const head = await file.slice(cursor, cursor + 46).arrayBuffer();
+    const h = new DataView(head);
+    if (h.getUint32(0, true) !== 0x02014b50) throw new Error('The ZIP directory is invalid.');
+    const method = h.getUint16(10, true), compressed = h.getUint32(20, true);
+    const nameLen = h.getUint16(28, true), extraLen = h.getUint16(30, true), commentLen = h.getUint16(32, true), localOffset = h.getUint32(42, true);
+    const name = new TextDecoder().decode(await file.slice(cursor + 46, cursor + 46 + nameLen).arrayBuffer());
+    if (name.toLowerCase() === 'export.xml' || name.toLowerCase().endsWith('/export.xml')) {
+      const local = new DataView(await file.slice(localOffset, localOffset + 30).arrayBuffer());
+      if (local.getUint32(0, true) !== 0x04034b50) throw new Error('The export.xml ZIP entry is invalid.');
+      const localNameLen = local.getUint16(26, true), localExtraLen = local.getUint16(28, true);
+      const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+      const compressedStream = file.slice(dataStart, dataStart + compressed).stream();
+      if (method === 0) return compressedStream;
+      if (method === 8) {
+        if (typeof DecompressionStream === 'undefined') throw new Error('This browser does not support local ZIP decompression. Extract export.xml and import that file instead.');
+        try { return compressedStream.pipeThrough(new DecompressionStream('deflate-raw')); }
+        catch { throw new Error('This browser cannot decompress this ZIP. Extract export.xml and import that file instead.'); }
+      }
+      throw new Error(`Unsupported ZIP compression method ${method}.`);
+    }
+    cursor += 46 + nameLen + extraLen + commentLen;
+  }
+  throw new Error('No export.xml file was found inside this ZIP.');
 }
 async function coachImportHealthFile(file, onProgress) {
   // Stream the large Apple Health XML locally; do not load the full export into memory or upload it.
-  const reader=file.stream().getReader(), decoder=new TextDecoder(); let buffer='', parsed=[], bytes=0, done=false;
+  const inputStream = /\.zip$/i.test(file.name || '') ? await coachAppleZipXmlStream(file) : file.stream();
+  const reader=inputStream.getReader(), decoder=new TextDecoder(); let buffer='', parsed=[], bytes=0, done=false;
   const consume=chunk=>{
-    buffer+=chunk;
-    const re=/<Workout\b[^>]*>[\s\S]*?<\/Workout>/g; let m,last=0;
-    while((m=re.exec(buffer))!==null){const item=coachParseHealthWorkout(m[0]);if(item)parsed.push(item);last=re.lastIndex;}
-    if(last)buffer=buffer.slice(last);
-    else if(buffer.length>2_000_000) { const keep=buffer.lastIndexOf('<Workout'); buffer=keep>=0?buffer.slice(keep):buffer.slice(-1000); }
+    buffer += chunk;
+    // Ignore the very large standalone Health sample section before workouts.
+    // Keep only a tiny overlap until a complete Workout element begins, then
+    // retain just that element until its closing tag arrives.
+    while (true) {
+      const start = buffer.indexOf('<Workout ');
+      if (start < 0) { buffer = buffer.slice(-32); return; }
+      if (start > 0) buffer = buffer.slice(start);
+      const close = buffer.indexOf('</Workout>');
+      if (close < 0) return;
+      const block = buffer.slice(0, close + 10);
+      const item = coachParseHealthWorkout(block);
+      if (item) parsed.push(item);
+      buffer = buffer.slice(close + 10);
+    }
   };
-  while(!done){const part=await reader.read();done=part.done;if(part.value){bytes+=part.value.byteLength;consume(decoder.decode(part.value,{stream:!done}));if(onProgress)onProgress(bytes,file.size||0,parsed.length);}}
+  while(!done){
+    const part=await reader.read(); done=part.done;
+    if(part.value){
+      bytes+=part.value.byteLength;
+      // Some runtimes return unusually large stream chunks (hundreds of MB).
+      // Decode in bounded slices so TextDecoder never has to allocate one giant string.
+      const chunk=part.value, step=1024*1024;
+      for(let offset=0;offset<chunk.byteLength;offset+=step){
+        const end=Math.min(offset+step,chunk.byteLength);
+        consume(decoder.decode(chunk.subarray(offset,end),{stream:true}));
+      }
+      if(!done) { /* retain decoder state across stream chunks */ }
+      if(onProgress)onProgress(bytes,file.size||0,parsed.length);
+    }
+  }
+  consume(decoder.decode());
   if(buffer.includes('<Workout'))consume('');
   const existing=new Map((coachData.healthWorkouts||[]).map(x=>[x.id,x])); let fresh=0, enriched=0;
   parsed.forEach(x=>{
@@ -3166,11 +3280,10 @@ function renderTrainingCoach() {
     const currentWeek=coachWeekStart(date), weekSwims=coachData.swims.filter(x=>x.date>=currentWeek&&x.date<=addDaysIso(currentWeek,6));
     const zone2=weekSwims.reduce((n,x)=>n+(Number(x.zone2)||0),0), yards=weekSwims.reduce((n,x)=>n+(Number(x.yards)||0),0);
     const card=el(`<section class="coach-card"><h2>Swimming development</h2><p>Build from your existing swimming experience. Track distance and accumulated Zone 2 minutes separately; distance alone does not establish aerobic intensity.</p><div class="coach-grid"><div><strong>${zone2}</strong><span>Zone 2 minutes this week</span></div><div><strong>${yards.toLocaleString()}</strong><span>Yards this week</span></div><div><strong>${weekSwims.length}</strong><span>Recorded sessions</span></div><div><strong>30 min</strong><span>Long-term Zone 2 objective</span></div></div><div class="coach-callout">Use a reliable heart-rate reading alongside breathing and perceived effort. Swimming wrist heart-rate readings can be imperfect; do not chase a number at the expense of safe, comfortable technique.</div></section>`);
-    const importCard=el(`<section class="coach-card"><h2>Import Apple Health workouts</h2><p>Export your data from Apple Health, unzip the export, then select <strong>export.xml</strong>. The tracker reads the file on this device. You do not need Health Auto Export or a separate swim entry. Previously imported workouts are skipped.</p><label>Apple Health export.xml<input id="coach-health-xml" type="file" accept=".xml,text/xml,application/xml"></label><div class="coach-callout" id="coach-health-result">${coachData.healthImport?`Last import: ${coachData.healthImport.workouts} new workouts, ${coachData.healthImport.swims} new swims, ${coachData.healthImport.enriched||0} records enriched.`:'No Apple Health import recorded yet.'}</div></section>`);
-    importCard.querySelector('#coach-health-xml').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;const result=importCard.querySelector('#coach-health-result');try{result.textContent='Reading Apple Health export locally…';const out=await coachImportHealthFile(file,(bytes,total,count)=>{result.textContent=`Reading ${Math.round(bytes/1024/1024)} MB · ${count.toLocaleString()} workouts found…`;});result.textContent=`Import complete: ${out.workouts} new workouts, ${out.swims} new swims, ${out.enriched} existing records updated with zone details. ${out.total} workouts available in your history.`;render();}catch(err){console.error(err);result.textContent='The file could not be imported. Select the export.xml file extracted from your Apple Health export ZIP.';}};
+    const importNote=el(`<p class="coach-note">Import Apple Health workouts from the History tab. Imported watch workouts are included in the full History timeline.</p>`);
     const history=el(`<section class="coach-card"><h2>Recent swim records</h2><div class="coach-recommendations"></div></section>`);const list=history.querySelector('.coach-recommendations');
     coachData.swims.slice().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,12).forEach(x=>{const row=el(`<article class="coach-rec"><strong></strong><span></span><small></small></article>`);row.querySelector('strong').textContent=fmtDate(x.date);row.querySelector('span').textContent=`${x.yards.toLocaleString()} yd · ${x.minutes} min`;row.querySelector('small').textContent=`Zone 2: ${x.zone2} min${x.hr?' · Avg HR '+x.hr+' bpm':''}${x.notes?' · '+x.notes:''}`;list.appendChild(row);});
-    content.append(card,importCard,history);
+    content.append(card,importNote,history);
   } else if(state.coachSection==='heartrate') {
     const zones=coachData.heartRateZones?.zones||[];
     const all=coachData.healthWorkouts||[], zoneWorkouts=all.filter(x=>x.zones?.length);

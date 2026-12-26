@@ -1223,3 +1223,23 @@ select {
 .delete-set-btn{display:block;margin:7px auto 0;width:28px;height:28px;border:1px solid #c98b8b;border-radius:50%;background:#fff5f5;color:#9b3030;font-size:20px;line-height:20px;font-weight:700;cursor:pointer}
 .delete-set-btn:focus-visible,.routine-library-access button:focus-visible{outline:3px solid var(--primary);outline-offset:2px}
 .set-col{min-width:0}
+
+/* Version 89: unified source-aware workout history */
+.hist-source-details {
+  margin: 9px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #d9dee7);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+}
+.hist-source-details summary {
+  cursor: pointer;
+  font-weight: 650;
+  color: var(--text, #243044);
+  line-height: 1.45;
+}
+.hist-source-body { padding-top: 7px; }
+.hist-source-body .hist-line { margin: 5px 0; }
+.hist-apple-details { border-left: 3px solid var(--accent, #4d8b78); }
+.history-health-import { margin-bottom: 14px; }
+.history-health-import input[type="file"] { display: block; width: 100%; margin-top: 7px; }

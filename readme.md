@@ -1,33 +1,26 @@
-# Toni's Total Training Tracker — Version 83
+# Toni's Total Training Tracker — Version 89
 
-Version 83 builds on the Version 82 application and keeps the existing Netlify deployment structure.
+Static/PWA tracker project for the existing Netlify deployment workflow. The deployable site is in `site/`; existing Netlify configuration and functions are retained.
 
-## What's new
-
-- Local Apple Health `export.xml` import with streaming file reads and workout deduplication.
-- Apple Health workout heart-rate zone boundaries and time-in-zone reporting.
-- Latest imported Apple Watch zone boundaries update when a workout recorded with the changed settings appears in a new export.
-- Imported swims are added automatically; no separate swim entry is required.
-- Clearer Coach overview and a dedicated Heart Rate Zones section.
+## Version 89 — full-history and Apple Health correction
+- History includes all imported Apple Health workouts on their actual dates, alongside manual tracker records, running records, and manually logged swims/classes.
+- History presents manual and Apple Watch source details in expandable sections under the date entry. Original source details are retained; uncertain matches are not automatically merged.
+- Import the complete Apple Health export ZIP or an extracted `export.xml` from History. The XML is processed locally in bounded chunks; it is not uploaded to a third-party service.
+- Imports are idempotent: a second import of the same export adds no duplicate workout records.
+- Full tracker backups include Coach and Apple Health workout data; restore brings those records back when the backup contains them.
+- Coach, History and weekly strength-day reporting share the imported Apple Health workout records.
 
 ## Apple Health import
+Open **History → Import Apple Health history** and select the Apple Health export ZIP or extracted `export.xml`. Keep the tracker open while it processes. The importer reads the `export.xml` entry from the ZIP and processes it locally. Existing workouts are deduplicated using activity type and start/end timestamps.
 
-1. Export health data from the Apple Health app.
-2. Extract the export ZIP on your computer.
-3. In the tracker, open **Coach → Swimming → Import Apple Health workouts**.
-4. Select the extracted `export.xml` file.
-
-The XML is processed locally in the browser and is not uploaded by this import. Re-importing an export skips workouts already imported. Keep the existing Version 82 full JSON backup as a separate safety copy.
-
-Apple Health exports include workout-specific heart-rate zone groups when available. The tracker uses those Apple-provided boundaries and durations; it does not invent zones from age. If you change Apple Watch zones, the displayed boundaries update after a later workout recorded with the new settings is included in a fresh Apple Health export and imported. Each historical workout retains the zone results recorded with that workout.
-
-## Repository layout
-
-- `site/` — published web application, planner pages, styles, scripts, PWA manifest, service worker, bundled history seed, and icons.
-- `netlify/functions/` — Netlify Functions for shared data and reminder-related endpoints.
-- `netlify.toml` — publishes `site/` and loads functions from `netlify/functions/`.
-- `package.json` — Netlify Blobs dependency used by the functions.
+## Validation performed
+- JavaScript syntax check passed.
+- Tested against the full 654 MB extracted Apple Health XML in this workspace: 615 workouts parsed, spanning 2021-10-19 through 2026-12-21; 464 workouts included heart-rate zone groups; 135 swim workouts were recognized.
+- Re-import test: 0 additional workouts; total remained 615.
+- Tested the ZIP import path against the available Apple Health export ZIP: 615 workouts parsed; re-import added 0 duplicates.
 
 ## Deployment
+No deployment is performed by generating this ZIP. Use the existing GitHub Desktop / Netlify workflow when you choose to publish.
 
-Keep the repository connected to the existing Netlify site. Retain its existing environment variables and Netlify Blobs store. Do not create a new Netlify site or clear the existing data store.
+## Known limitations
+This release imports workout summaries, heart-rate statistics and workout-zone groups available in `export.xml`. It does not import GPX route tracks or every standalone Apple Health sample. A date/activity match is a presentation link, not destructive data merging; both original source records remain stored.

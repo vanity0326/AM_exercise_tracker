@@ -1,5 +1,5 @@
 // ---------- Data ----------
-const APP_VERSION = "v84";
+const APP_VERSION = "v87";
 // Day "type" is now something you assign per date from the Log tab,
 // not a fixed weekly rotation. Every loggable day works identically — its
 // own exercise list, bank-integrated add/edit, circuits, and an optional
@@ -1402,9 +1402,10 @@ function atAGlanceDayLabel(label) { return /day$/i.test(label) ? label : label +
 function overviewDayLabel(date) {
   const day = logs[date] || {};
   const plannedId = day.plan?.primary === "run" ? marathonDesignationId() : {upper:"upper", "upper-b":"upper-b", lower:"lower", "lower-b":"lower-b", core:"core",mob:"mobility",pilates:"pilates",rest:"rest",cardio:"cardio","lu-core":"core","lu-mob":"mobility","lu-rest":"rest"}[day.plan?.primary];
-  const id = plannedId || (!day.plan?.primary ? day.dayId : null) || (DAYS.find(d => d.id === day.plan?.primary || d.primaryValue === day.plan?.primary)?.id) || null;
-  const names = {upper:"Upper Lift Day","upper-b":"Upper Lift Day",lower:"Lower Lift Day","lower-b":"Lower Lift Day",core:"Core Day",mobility:"Mobility Day",pilates:"Pilates Reformer",rest:"Rest Day",cardio:"Cardio Day"};
-  const primary = (DAYS.find(d => d.id === id) ? atAGlanceDayLabel(DAYS.find(d => d.id === id).label) : null) || (day.plan?.primary ? planOptionLabel(day.plan.primary, day.plan) : null);
+  const plannedIdResolved = plannedId || (DAYS.find(d => d.id === day.plan?.primary || d.primaryValue === day.plan?.primary)?.id) || null;
+  const planned = plannedIdResolved ? atAGlanceDayLabel(DAYS.find(d => d.id === plannedIdResolved)?.label || planOptionLabel(day.plan.primary,day.plan)) : (day.plan?.primary ? planOptionLabel(day.plan.primary,day.plan) : null);
+  const actual = dayLogHasRealData(day,date) && day.dayId ? atAGlanceDayLabel(dayDesignationLabel(day.dayId)) : null;
+  const primary = actual && planned && actual !== planned ? `Logged: ${actual} · Planned: ${planned}` : (actual && !planned ? `Logged: ${actual}` : (actual || planned || (day.dayId ? atAGlanceDayLabel(dayDesignationLabel(day.dayId)) : null)));
   const extra = day.plan?.levelup ? planOptionLabel(day.plan.levelup, day.plan) : "";
   return [primary,extra].filter(Boolean).join(" · ") || null;
 }
@@ -1574,7 +1575,7 @@ function renderDayOverview() {
   const grid = el(`<div class="overview-grid"><div class="overview-main"></div><aside class="overview-side"></aside></div>`);
   const main = grid.querySelector(".overview-main");
   const side = grid.querySelector(".overview-side");
-  const planCard = el(`<section class="overview-card"><div class="overview-card-head"><div><h2>Today's Plan</h2></div></div></section>`);
+  const planCard = el(`<section class="overview-card"><div class="overview-card-head"><div><h2>Today's Plan & Activity</h2></div></div></section>`);
   if (label) {
     const icon = label === "Mobility Day" ? "🧘" : label === "Rest Day" ? "🌿" : label === "Cardio Day" ? "🏃" : label === "Core Day" ? "🧩" : "💪";
     const slot = el(`<div class="overview-slot"><span class="overview-icon"></span><div><strong></strong></div></div>`);
@@ -2530,12 +2531,13 @@ function renderHistory() {
   dates.forEach((date) => {
     const dayLog = logs[date] || { entries: {} };
     const runLine = runHistoryLine(date);
+    const effectiveLabel = effectiveHistoryDayLabel(date, dayLog);
     const dayInfo = DAYS.find((d) => d.id === dayLog.dayId);
     const marathonDayInfo = dayLog.plan?.primary === "run" || runLine
       ? DAYS.find((d) => d.id === marathonDesignationId())
       : null;
     const dayLabels = [...new Set([
-      dayInfo?.label || "",
+      effectiveLabel,
       marathonDayInfo && marathonDayInfo.id !== dayInfo?.id ? marathonDayInfo.label : "",
       runLine ? "Run" : "",
     ].filter(Boolean))].join(" + ");
@@ -2551,7 +2553,7 @@ function renderHistory() {
     Object.entries(dayLog.entries || {}).forEach(([exId, entry]) => {
       const ex = dayLog.completedExercises?.[exId] || exMap[exId];
       if (!ex || !entryHasData(entry)) return;
-      const designation = dayLog.completedExercises?.[exId]?.dayDesignation || bank[bankKey(ex.name)]?.dayDesignation;
+      const designation = loggedExerciseDesignation(date,exId);
       const designationTag = designation ? ` <span class="hist-ex-designation">${safeText(dayDesignationLabel(designation))}</span>` : "";
       const unit = exUnitLabel(ex);
       const setStr = entry.sets.map((s, i) => {
@@ -2567,9 +2569,13 @@ function renderHistory() {
     // Show only classes actually associated with a saved workout session.
     // A class existing in the library alone never counts as completed.
     const completedClassSessions = dayLog.classSessions || {};
+    const shownClassKeys = new Set();
     Object.entries(completedClassSessions).forEach(([exerciseId, session]) => {
       if (!session?.classId || !classSessionHasCompletion(exerciseId, session, dayLog, date)) return;
       const completedClass = classFor(session.classId);
+      const classKey = `${session.classId}|${bankKey(session.exerciseName || exMap[exerciseId]?.name || "")}`;
+      if (shownClassKeys.has(classKey)) return;
+      shownClassKeys.add(classKey);
       if (!completedClass) return;
       const exercise = exMap[exerciseId];
       const exerciseName = session.exerciseName || exercise?.name || '';
@@ -2735,8 +2741,8 @@ function exportCSV(filters) {
     if (f.from && date < f.from) return;
     if (f.to && date > f.to) return;
     const dayLog = logs[date];
-    if (f.days && !f.days.has(dayLog.dayId)) return;
-    const dayLabel = DAYS.find((d) => d.id === dayLog.dayId)?.label || dayLog.dayId || "";
+    if (f.days && !f.days.has(effectiveHistoryDayId(date,dayLog))) return;
+    const dayLabel = effectiveHistoryDayLabel(date, dayLog);
     const entries = dayLog.entries || {};
 
     Object.entries(entries).forEach(([exId, entry]) => {
@@ -2930,6 +2936,70 @@ let coachData = coachLoad();
 function coachSave() { localStorage.setItem(COACH_STORE_KEY, JSON.stringify(coachData)); }
 function coachDate() { return state.selectedDate || todayISO(); }
 function coachWeekStart(date) { return overviewWeekStart(date); }
+
+// Version 85–87: all dashboard summaries use these shared, date-based records.
+// A completed strength day requires at least one real set on a strength-designated
+// exercise (or a strength day type); empty placeholder entries never count.
+function loggedExerciseDefinition(date, exId) {
+  const day = logs?.[date] || {};
+  return day.completedExercises?.[exId] ||
+    Object.values(day.lists || {}).flat().find(ex => ex?.id === exId) ||
+    allExercises()[exId] || null;
+}
+function loggedExerciseDesignation(date, exId) {
+  const day = logs?.[date] || {};
+  const ex = loggedExerciseDefinition(date, exId);
+  return ex?.dayDesignation || bank[bankKey(ex?.name || "")]?.dayDesignation ||
+    (day.dayId && ["upper","lower","core","mobility","pilates","cardio"].includes(day.dayId) ? day.dayId : "");
+}
+function loggedExerciseRecords(date) {
+  const day = logs?.[date] || {};
+  return Object.entries(day.entries || {}).filter(([,entry]) => entryHasData(entry)).map(([id,entry]) => ({
+    id, entry, exercise:loggedExerciseDefinition(date,id), designation:loggedExerciseDesignation(date,id)
+  }));
+}
+function isStrengthDesignation(value) {
+  return /^(upper|upper-b|lower|lower-b|fullbody|strength)$/i.test(String(value || ""));
+}
+function effectiveHistoryDayId(date, dayLog) {
+  const unique = [...new Set(loggedExerciseRecords(date).map(x => x.designation).filter(Boolean))];
+  if (unique.length === 1 && isStrengthDesignation(unique[0])) return unique[0];
+  return dayLog?.dayId || "";
+}
+function effectiveHistoryDayLabel(date, dayLog) {
+  const id = effectiveHistoryDayId(date,dayLog);
+  return DAYS.find(d => d.id === id)?.label || id || "";
+}
+function sharedWeeklyTrainingMetrics(date) {
+  const start = overviewWeekStart(date), end = addDaysIso(start,6);
+  const dates = Object.keys(logs || {}).filter(d => d >= start && d <= end);
+  const strengthDates = new Set(), swimDates = new Set(), pilatesDates = new Set(), walkDates = new Set();
+  dates.forEach(d => {
+    const day = logs[d] || {}, records = loggedExerciseRecords(d);
+    if (records.some(r => isStrengthDesignation(r.designation) || (!r.designation && isStrengthDesignation(day.dayId)))) strengthDates.add(d);
+    records.forEach(r => {
+      const name = String(r.exercise?.name || r.id || "").toLowerCase();
+      if (/swim/.test(name)) swimDates.add(d);
+      if (/pilates/.test(name) || r.designation === "pilates") pilatesDates.add(d);
+      if (/walk/.test(name)) walkDates.add(d);
+    });
+  });
+  // Imported Apple Health workouts are counted once by source workout ID. Swim
+  // sessions on a date already represented by a manual swim are not double-counted.
+  const health = (coachData.healthWorkouts || []).filter(w => w.date >= start && w.date <= end);
+  health.forEach(w => {
+    if (/swim/i.test(w.category || "")) swimDates.add(w.date);
+    if (/pilates/i.test(w.category || "")) pilatesDates.add(w.date);
+    if (/walk/i.test(w.category || "")) walkDates.add(w.date);
+  });
+  (coachData.swims || []).filter(w => w.date >= start && w.date <= end).forEach(w => swimDates.add(w.date));
+  return {
+    start, end, strengthDays:strengthDates.size, swimActivities:swimDates.size,
+    pilatesActivities:pilatesDates.size, walkingActivities:walkDates.size,
+    appleHealthWorkouts:health.length,
+    zone2Minutes:health.reduce((n,w)=>n+(w.zone2!=null?Number(w.zone2):(Number(w.zones?.[1]?.minutes)||0)),0)
+  };
+}
 function coachReadiness(date) { return coachData.readiness?.[date] || {}; }
 function coachSetReadiness(date, field, value) { coachData.readiness ||= {}; coachData.readiness[date] ||= {}; coachData.readiness[date][field] = value; coachSave(); }
 function coachCommitments() { return Array.isArray(coachData.commitments) ? coachData.commitments : []; }
@@ -2959,11 +3029,8 @@ function coachRecommendations() {
   return result.sort((a,b)=>(a.complete===b.complete? a.name.localeCompare(b.name):a.complete?-1:1)).slice(0,8);
 }
 function coachWeekCounts(date) {
-  const start=coachWeekStart(date); let strength=0,swim=0,pilates=0,walk=0;
-  for(let i=0;i<7;i++) { const d=addDaysIso(start,i), log=logs[d]||{}; if(Object.keys(log.entries||{}).length) strength++;
-    const activities=overviewActivitiesFor(d); activities.forEach(a=>{const n=(a.name||"").toLowerCase(); if(n.includes("swim"))swim++; if(n.includes("pilates"))pilates++; if(n.includes("walk"))walk++;});
-  }
-  return {strength,swim,pilates,walk};
+  const m = sharedWeeklyTrainingMetrics(date);
+  return {strength:m.strengthDays, swim:m.swimActivities, pilates:m.pilatesActivities, walk:m.walkingActivities};
 }
 function coachHealthType(type) {
   const map={HKWorkoutActivityTypeSwimming:"Swimming",HKWorkoutActivityTypeTraditionalStrengthTraining:"Strength",HKWorkoutActivityTypeFunctionalStrengthTraining:"Strength",HKWorkoutActivityTypeWalking:"Walking",HKWorkoutActivityTypeElliptical:"Elliptical",HKWorkoutActivityTypeCycling:"Cycling",HKWorkoutActivityTypeStairs:"StairMaster",HKWorkoutActivityTypeStairClimbing:"StairMaster",HKWorkoutActivityTypePilates:"Pilates",HKWorkoutActivityTypeRunning:"Running",HKWorkoutActivityTypeYoga:"Yoga",HKWorkoutActivityTypeWaterFitness:"Water Fitness"};
@@ -3130,11 +3197,23 @@ function renderProgress() {
   const wrap = document.createElement("div");
   wrap.appendChild(renderStrengthProgress());
   const weekDate = coachDate(), weekStart = coachWeekStart(weekDate), weekEnd = addDaysIso(weekStart,6);
-  const imported = (coachData.healthWorkouts || []).filter(w => w.date >= weekStart && w.date <= weekEnd);
-  const swimCount = imported.filter(w => /swim/i.test(w.category || '')).length;
-  const zone2Minutes = imported.reduce((n,w) => n + (Number(w.zone2) || (w.zones || []).reduce((zTotal,z,i)=>zTotal+(i===1?(Number(z.minutes)||0):0),0)),0);
-  const weekly = el(`<section class="coach-card"><div class="coach-kicker">WEEKLY PERFORMANCE SNAPSHOT</div><h2>Your training in context</h2><div class="coach-grid"><div><strong>${imported.length}</strong><span>Apple Health workouts</span></div><div><strong>${swimCount}</strong><span>Swims</span></div><div><strong>${zone2Minutes.toFixed(0)}</strong><span>Zone 2 minutes</span></div><div><strong>${new Set(Object.keys(logs||{}).filter(d=>d>=weekStart&&d<=weekEnd&&Object.keys(logs[d]?.entries||{}).length)).size}</strong><span>Strength logging days</span></div></div><p class="coach-note">History remains your dated record. Progress summarizes trends and performance.</p></section>`);
+  const metrics = sharedWeeklyTrainingMetrics(weekDate);
+  const weekly = el(`<section class="coach-card"><div class="coach-kicker">WEEKLY PERFORMANCE SNAPSHOT</div><h2>Your training in context</h2><div class="coach-grid"><div><strong>${metrics.appleHealthWorkouts}</strong><span>Apple Health workouts</span></div><div><strong>${metrics.swimActivities}</strong><span>Swim activity days</span></div><div><strong>${metrics.zone2Minutes.toFixed(0)}</strong><span>Zone 2 minutes</span></div><div><strong>${metrics.strengthDays}</strong><span>Strength logging days</span></div></div><p class="coach-note">Same Monday–Sunday activity definitions are used in Coach and Progress. History remains your dated record.</p></section>`);
   wrap.appendChild(weekly);
+  const reviewRows = Object.keys(logs || {}).sort().flatMap(date => {
+    const day = logs[date] || {}, designations = [...new Set(loggedExerciseRecords(date).map(r=>r.designation).filter(Boolean))];
+    if (designations.length === 1 && day.dayId && designations[0] !== day.dayId && isStrengthDesignation(designations[0])) {
+      return [{date, saved:dayDesignationLabel(day.dayId), exercise:dayDesignationLabel(designations[0])}];
+    }
+    return [];
+  });
+  const audit = el(`<section class="coach-card"><div class="coach-kicker">RECORD QUALITY</div><h2>Training record consistency</h2><p class="coach-note"></p><div class="coach-recommendations"></div></section>`);
+  audit.querySelector('.coach-note').textContent = reviewRows.length
+    ? `${reviewRows.length} historical workout${reviewRows.length===1?' has':'s have'} a workout label that differs from the exercise designations. History and CSV use the exercise designation when all logged exercises agree; original saved records are not silently rewritten.`
+    : 'No workout-label conflicts were detected in the saved exercise records.';
+  const auditList = audit.querySelector('.coach-recommendations');
+  reviewRows.slice(-8).reverse().forEach(row=>{const item=el(`<article class="coach-rec"><strong></strong><span></span></article>`);item.querySelector('strong').textContent=fmtDate(row.date);item.querySelector('span').textContent=`Saved day: ${row.saved} · Logged exercises: ${row.exercise}`;auditList.appendChild(item);});
+  wrap.appendChild(audit);
   const exMap = allExercises();
   const exList = Object.values(exMap);
 

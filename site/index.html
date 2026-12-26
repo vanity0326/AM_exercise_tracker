@@ -12,12 +12,23 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Toni's Tracker" />
-  <link rel="stylesheet" href="styles.css?v=95" />
+  <link rel="stylesheet" href="styles.css?v=96" />
 </head>
 <body>
   <div id="app"></div>
-  <script src="marathon.js?v=95"></script>
-  <script src="class-library.js?v=95"></script>
-  <script src="app.js?v=95"></script>
+  <script>
+    (function(){
+      function showStartupError(message){
+        var root=document.getElementById("app");
+        if(!root || root.children.length) return;
+        root.innerHTML='<main style="max-width:760px;margin:10vh auto;padding:24px;font:16px system-ui;color:#332b1b;background:#fffaf0;border:1px solid #dfd2a8;border-radius:14px"><h1>Tracker could not finish loading</h1><p>Your saved data has not been intentionally deleted. Please do not clear browser data.</p><details><summary>Technical details</summary><pre style="white-space:pre-wrap">'+String(message).replace(/[&<>]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;"}[c]})+'</pre></details></main>';
+      }
+      window.addEventListener("error",function(e){showStartupError(e.message||"Script loading error");});
+      window.addEventListener("unhandledrejection",function(e){showStartupError(e.reason&&e.reason.message||e.reason||"Startup promise failed");});
+    })();
+  </script>
+  <script src="marathon.js?v=96"></script>
+  <script src="class-library.js?v=96"></script>
+  <script src="app.js?v=96"></script>
 </body>
 </html>

@@ -1,13 +1,13 @@
-const CACHE_NAME = "iron-log-v95";
+const CACHE_NAME = "iron-log-v96";
 const ASSETS = [
   "./",
   "./index.html",
   "./restore.html",
   "./achilles.html",
-  "./styles.css?v=95",
-  "./marathon.js?v=95",
-  "./app.js?v=95",
-  "./class-library.js?v=95",
+  "./styles.css?v=96",
+  "./marathon.js?v=96",
+  "./app.js?v=96",
+  "./class-library.js?v=96",
   "./manifest.json",
   "./icons/icon-192.png",
   "./icons/icon-512.png",

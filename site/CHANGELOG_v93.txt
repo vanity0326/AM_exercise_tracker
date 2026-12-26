@@ -1,0 +1,8 @@
+VERSION 93 — Generalized routine removal and archiving
+
+- Routine Builder now lists every saved routine key, including custom day types and standalone finishers such as Commute Finisher.
+- Archive/Restore applies to every saved routine, not only standard day-type routines.
+- Removing an exercise in Routine Builder writes directly to the selected reusable routine key; selected dates and frozen workout snapshots can no longer divert the change.
+- Removal remains limited to that routine: the Exercise Bank and historical workout records are preserved.
+- Superset membership is cleaned up when removing an item leaves one member.
+- Archived routines remain excluded from the active Routine Builder selector and are shown in Archived Routines for restoration.

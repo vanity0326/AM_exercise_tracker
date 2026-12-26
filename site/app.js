@@ -1,5 +1,5 @@
 // ---------- Data ----------
-const APP_VERSION = "v91";
+const APP_VERSION = "v93";
 // Day "type" is now something you assign per date from the Log tab,
 // not a fixed weekly rotation. Every loggable day works identically — its
 // own exercise list, bank-integrated add/edit, circuits, and an optional
@@ -913,14 +913,19 @@ function archivedRoutineItems(key) {
   return Array.isArray(marker) ? marker : (marker?.status === "archived" && Array.isArray(marker.items) ? marker.items : []);
 }
 function archiveRoutine(key) {
-  if (!Array.isArray(library[key]) || isRoutineArchived(key)) return;
+  // Archive every saved routine key, including custom day types and standalone
+  // finishers (for example commute_finisher), not only the default day types.
+  if (!key || !Array.isArray(library[key]) || isRoutineArchived(key)) return;
   if (!confirm(`Archive ${listLabel(key)}? Existing workout history will be preserved. This routine will no longer be available for new plans.`)) return;
-  library[archivedRoutineKey(key)] = { status:"archived", items:library[key].map(x => structuredClone(x)), archivedAt:new Date().toISOString() };
-  // Keep an explicit empty active template as a tombstone. Removing the key
-  // allowed sync/default migration to resurrect the previous routine.
+  const items = library[key].map(x => structuredClone(x));
+  library[archivedRoutineKey(key)] = { status:"archived", items, archivedAt:new Date().toISOString() };
+  // Keep an explicit empty active template as a tombstone so sync and legacy
+  // migrations cannot recreate an archived routine from old dated snapshots.
   library[key] = [];
-  if (state.routineBuilderListKey === key) state.routineBuilderListKey = dayDesignations.find(d=>d.loggable&&!isRoutineArchived(d.id))?.id || "upper";
-  saveLibrary(library); render();
+  const available = allRoutineListKeys().filter(k => k !== key && !isRoutineArchived(k));
+  if (state.routineBuilderListKey === key) state.routineBuilderListKey = available[0] || "upper";
+  saveLibrary(library);
+  render();
 }
 function restoreRoutine(key) {
   const archived = archivedRoutineKey(key);
@@ -932,11 +937,22 @@ function restoreRoutine(key) {
   library[archived] = { status:"restored", restoredAt:new Date().toISOString() };
   saveLibrary(library); render();
 }
+function allRoutineListKeys() {
+  const keys = new Set();
+  dayDesignations.filter(day => day.loggable).forEach(day => { keys.add(day.id); keys.add(finisherKey(day.id)); });
+  // Include saved custom and legacy routine keys that may not be represented
+  // by the current day-designation list (including standalone finishers).
+  Object.entries(library).forEach(([key, value]) => {
+    if (key.startsWith("__archived_routine__") || !Array.isArray(value)) return;
+    keys.add(key);
+  });
+  return [...keys].filter(key => !isRoutineArchived(key));
+}
 function renderRoutines() {
   const wrap = el(`<main class="routines-page"><h2>Routine Builder</h2><p class="field-hint">Build reusable exercise lists for each day type and finisher. Changes here update the saved routine for future workouts. In Log, you can still change an individual day without changing its routine.</p><div class="routine-library-access"><button type="button" class="btn-primary" id="open-exercise-bank">Browse full Exercise Bank</button><span class="field-hint">Available here even when no workout is planned.</span></div><div class="form-row"><label for="routine-builder-list">Routine to build</label><select id="routine-builder-list"></select></div><div id="routine-builder-summary"></div><div class="modal-actions"><button class="btn-primary" id="routine-builder-add">+ Add exercise</button><button class="btn-secondary" id="routine-builder-group">🔗 Create Superset</button></div><div id="routine-builder-items"></div></main>`);
   wrap.querySelector("#open-exercise-bank").onclick = () => openBankManagerModal();
   const selector = wrap.querySelector("#routine-builder-list");
-  const listKeys = dayDesignations.filter(day => day.loggable && !isRoutineArchived(day.id)).flatMap(day => [day.id, finisherKey(day.id)]);
+  const listKeys = allRoutineListKeys();
   if (!listKeys.includes(state.routineBuilderListKey)) state.routineBuilderListKey = listKeys[0] || "upper";
   listKeys.forEach(key => {
     const base = key.replace(/_finisher$/, "");
@@ -2373,6 +2389,32 @@ function removeExerciseFromDay(dayId, exId, routineBuilder = false) {
   const sourceList = routineBuilder ? (library[dayId] || []) : getExerciseList(date, dayId);
   const ex = sourceList.find(item => item.id === exId) || allExercises()[exId];
   if (!ex) return;
+
+  // In Routine Builder, Remove means remove this exact item from the selected
+  // saved routine. Do not route through the broader workout/Exercise Bank
+  // scope picker: that picker can leave the reusable finisher unchanged when
+  // a user intends to remove an item such as Basketball from Mobility Finisher.
+  if (routineBuilder) {
+    const routine = Array.isArray(library[dayId]) ? library[dayId] : [];
+    const current = routine.find(item => item.id === exId);
+    if (!current) { render(); return; }
+    if (!confirm(`Remove ${current.name} from ${listLabel(dayId)}? This will not delete it from the Exercise Bank or change existing workout history.`)) return;
+    const updated = routine.filter(item => item.id !== exId);
+    if (current.groupId) {
+      const remaining = updated.filter(item => item.groupId === current.groupId);
+      if (remaining.length === 1) {
+        const i = updated.findIndex(item => item.id === remaining[0].id);
+        updated[i] = { ...updated[i], groupId: undefined };
+      }
+    }
+    // This is a reusable-template edit, not a date-specific workout edit.
+    // Write the exact library key directly so a selected historical date or
+    // frozen daily snapshot cannot divert the change away from the routine.
+    library[dayId] = updated;
+    saveLibrary(library, dayId);
+    render();
+    return;
+  }
   const scopeOptions = routineBuilder
     ? `<option value="routine">Remove from the saved routine</option><option value="archive">Archive from Exercise Bank</option><option value="delete">Permanently delete from Exercise Bank</option>`
     : `<option value="today">Remove from this workout only</option><option value="routine">Remove from the saved routine</option><option value="archive">Archive from Exercise Bank</option><option value="delete">Permanently delete from Exercise Bank</option>`;

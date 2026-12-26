@@ -1,0 +1,7 @@
+VERSION 92 — Mobility Finisher removal fix
+
+- Fixed Remove in Routine Builder to remove the selected exercise directly from the exact saved routine, including finisher lists such as Mobility Finisher.
+- Removing an exercise from a routine no longer routes through the general workout/Exercise Bank scope picker.
+- The exercise remains in the Exercise Bank and existing workout history is preserved.
+- Superset grouping is cleaned up when removal leaves a single remaining member.
+- Other removal flows in Log remain unchanged.

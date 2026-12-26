@@ -2586,6 +2586,9 @@ function openBackupRestoreModal() {
   };
   modal.querySelector('#backup-close').onclick=()=>overlay.remove();
   overlay.onclick=e=>{if(e.target===overlay)overlay.remove();};
+  // Attach the modal to its overlay before mounting. Without this, only the
+  // dimming backdrop appears and the backup/restore controls remain detached.
+  overlay.appendChild(modal);
   document.body.appendChild(overlay); trapFocus(overlay);
 }
 

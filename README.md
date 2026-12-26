@@ -1,7 +1,7 @@
-# Total Transformation Tracker — Version 96
+# Total Transformation Tracker — Version 98
 
-This is the Version 96 project package. The visible app version, JavaScript APP_VERSION, HTML asset query strings, and service-worker cache name are all v96.
+This is the Version 98 project package. The visible app version, JavaScript APP_VERSION, HTML asset query strings, and service-worker cache name are all v98.
 
-Version 96 adds per-section rendering error boundaries and diagnostics for History, Progress, and Coach; normalizes optional Coach store fields without deleting stored records; and limits service-worker cache reads to the current release cache. Routine archive/delete behavior from prior revisions is retained.
+Version 98 corrects cross-device data synchronization: routine archive/delete/restore markers are retained as marker objects by the server; workout records for the same date are merged instead of replacing one another wholesale; and Coach records are included in the shared sync payload and saved after Coach edits. Local records are preserved when remote snapshots are incomplete.
 
-No deployment is included or performed. Test locally and preserve the existing tracker backup before replacing any live files.
+The package has passed local JavaScript syntax and version-consistency checks. Live Netlify Blobs synchronization and multi-device behavior have not been tested because that requires deployment.

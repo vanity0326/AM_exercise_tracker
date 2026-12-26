@@ -1,0 +1,9 @@
+# Version 98 — synchronization integrity and release consistency
+
+- Corrected server-side routine-library synchronization so archive, delete, and restore marker objects are retained instead of being converted into empty exercise arrays.
+- Corrected same-date workout synchronization to merge nested records instead of replacing an entire date with a partial remote snapshot.
+- Added Coach data to cross-device sync and schedule synchronization after Coach edits, while retaining local records during merges.
+- Kept local workout and Coach records when the remote snapshot is incomplete; sync status changes to Synced only after the server confirms the write.
+- Updated the visible app version, JavaScript version constant, HTML asset cache-busting references, service-worker cache name and precache URLs, and package documentation to v98.
+
+Validation performed: JavaScript syntax checks and package consistency checks. Live Netlify/Blobs synchronization and multi-device behavior require deployment and were not run in this local package.

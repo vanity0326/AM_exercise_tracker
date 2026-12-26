@@ -1,5 +1,5 @@
 // ---------- Data ----------
-const APP_VERSION = "v96";
+const APP_VERSION = "v98";
 // Day "type" is now something you assign per date from the Log tab,
 // not a fixed weekly rotation. Every loggable day works identically — its
 // own exercise list, bank-integrated add/edit, circuits, and an optional
@@ -423,6 +423,34 @@ function upsertBank(ex) {
 // Local storage above stays the fast, offline-first source of truth for the
 // current screen. This layer keeps a shared remote copy in sync in the
 // background so the same data shows up on every device.
+// Merge synced records without replacing a richer same-date record with a partial snapshot.
+function mergeSyncedValue(localValue, remoteValue) {
+  if (remoteValue === undefined) return structuredClone(localValue);
+  if (localValue === undefined) return structuredClone(remoteValue);
+  if (Array.isArray(localValue) && Array.isArray(remoteValue)) {
+    const keyed = [...localValue, ...remoteValue].every(item => item && typeof item === "object" && !Array.isArray(item) && item.id != null);
+    if (keyed) {
+      const byId = new Map(localValue.map(item => [String(item.id), structuredClone(item)]));
+      remoteValue.forEach(item => byId.set(String(item.id), mergeSyncedValue(byId.get(String(item.id)), item)));
+      return [...byId.values()];
+    }
+    // Preserve the longer unkeyed series (e.g. set rows) rather than truncating it.
+    return structuredClone(remoteValue.length >= localValue.length ? remoteValue : localValue);
+  }
+  if (localValue && remoteValue && typeof localValue === "object" && typeof remoteValue === "object" && !Array.isArray(localValue) && !Array.isArray(remoteValue)) {
+    const merged = structuredClone(localValue);
+    Object.entries(remoteValue).forEach(([key, value]) => { merged[key] = key in merged ? mergeSyncedValue(merged[key], value) : structuredClone(value); });
+    return merged;
+  }
+  return structuredClone(remoteValue);
+}
+function mergeWorkoutLogs(localLogs, remoteLogs) {
+  const merged = structuredClone(localLogs || {});
+  Object.entries(remoteLogs || {}).forEach(([date, remoteDay]) => {
+    merged[date] = date in merged ? mergeSyncedValue(merged[date], remoteDay) : structuredClone(remoteDay);
+  });
+  return merged;
+}
 const REMOTE_ENDPOINT = "/api/data";
 let pushTimer = null;
 let pushChain = Promise.resolve(); // serialize writes so an older in-flight push cannot finish last
@@ -501,7 +529,7 @@ async function pullRemote(isInitial) {
       // and dates already stored on another device. Merge by date, preferring
       // the remote copy for dates it actually contains.
       if (JSON.stringify(library) !== JSON.stringify(remote.library || {})) repairRemoteWorkoutData = true;
-      logs = { ...(localLogsBeforePull || {}), ...(remote.logs || {}) };
+      logs = mergeWorkoutLogs(localLogsBeforePull, remote.logs);
       if (Object.keys(logs).length > Object.keys(remote.logs || {}).length) repairRemoteWorkoutData = true;
       const selectedBank = chooseBankSnapshot(remote.bank, localBankBeforePull, remote.bankUpdatedAt, bankUpdatedAt, false);
       bank = selectedBank.bank;
@@ -524,6 +552,14 @@ async function pullRemote(isInitial) {
         if (classes.length > remoteClasses.length) repairRemoteClasses = true;
       }
       relabeledClassTitles = migrateWalkRunClassTitles();
+      // Coach records are part of the shared dataset; preserve local-only records
+      // while incorporating any records synced from another device.
+      if (remote.coachData && typeof remote.coachData === "object") {
+        const mergedCoachData = mergeSyncedValue(coachData || {}, remote.coachData);
+        if (JSON.stringify(mergedCoachData) !== JSON.stringify(remote.coachData)) repairRemoteWorkoutData = true;
+        coachData = mergedCoachData;
+        localStorage.setItem(COACH_STORE_KEY, JSON.stringify(coachData));
+      }
       // Older copies of the sync function didn't store the marathon plan —
       // if the remote has none, keep this device's copy instead of wiping it.
       if (remote.marathon) marathon = { ...structuredClone(DEFAULT_MARATHON), ...remote.marathon };
@@ -577,7 +613,7 @@ function pushRemote() {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ library, librarySnapshotVersion:79, libraryUpdatedAt, libraryKeyUpdatedAt, logs, bank, bankUpdatedAt, marathon, classes, dayDesignations,
-          replaceAll: forceRemoteReplace }),
+          coachData, replaceAll: forceRemoteReplace }),
       });
       if (!res.ok) throw new Error("push failed: " + res.status);
       if (forceRemoteReplace) forceRemoteReplace = false;
@@ -3115,7 +3151,7 @@ coachData.swims = Array.isArray(coachData.swims) ? coachData.swims : [];
 coachData.readiness = coachData.readiness && typeof coachData.readiness === "object" ? coachData.readiness : {};
 coachData.commitments = Array.isArray(coachData.commitments) ? coachData.commitments : [];
 coachData.exerciseChecks = coachData.exerciseChecks && typeof coachData.exerciseChecks === "object" ? coachData.exerciseChecks : {};
-function coachSave() { localStorage.setItem(COACH_STORE_KEY, JSON.stringify(coachData)); }
+function coachSave() { localStorage.setItem(COACH_STORE_KEY, JSON.stringify(coachData)); if (remoteDataHydrated && !suppressPush) { touchLocalUpdatedAt(); schedulePush(); } }
 function coachDate() { return state.selectedDate || todayISO(); }
 function coachWeekStart(date) { return overviewWeekStart(date); }
 

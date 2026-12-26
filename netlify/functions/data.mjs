@@ -10,6 +10,30 @@
 import { getStore } from "@netlify/blobs";
 
 const KEY = "data";
+function mergeRecord(localValue, remoteValue) {
+  if (remoteValue === undefined) return localValue;
+  if (localValue === undefined) return remoteValue;
+  if (Array.isArray(localValue) && Array.isArray(remoteValue)) {
+    const keyed = [...localValue, ...remoteValue].every(item => item && typeof item === "object" && !Array.isArray(item) && item.id != null);
+    if (keyed) {
+      const byId = new Map(localValue.map(item => [String(item.id), item]));
+      remoteValue.forEach(item => byId.set(String(item.id), mergeRecord(byId.get(String(item.id)), item)));
+      return [...byId.values()];
+    }
+    return remoteValue.length >= localValue.length ? remoteValue : localValue;
+  }
+  if (localValue && remoteValue && typeof localValue === "object" && typeof remoteValue === "object" && !Array.isArray(localValue) && !Array.isArray(remoteValue)) {
+    const result = { ...localValue };
+    Object.entries(remoteValue).forEach(([key, value]) => { result[key] = key in result ? mergeRecord(result[key], value) : value; });
+    return result;
+  }
+  return remoteValue;
+}
+function mergeDatedRecords(localRecords, remoteRecords) {
+  const result = { ...(localRecords || {}) };
+  Object.entries(remoteRecords || {}).forEach(([date, record]) => { result[date] = date in result ? mergeRecord(result[date], record) : record; });
+  return result;
+}
 
 export default async (req) => {
   const store = getStore("iron-log");
@@ -49,20 +73,23 @@ export default async (req) => {
     } else {
       const keys = new Set([...Object.keys(previousLibrary), ...Object.keys(incomingLibrary)]);
       for (const key of keys) {
-        const oldList = Array.isArray(previousLibrary[key]) ? previousLibrary[key] : [];
-        const newList = Array.isArray(incomingLibrary[key]) ? incomingLibrary[key] : [];
-        const oldRevision = Number(previousLibraryKeyUpdatedAt[key]) || (oldList.length ? previousLibraryUpdatedAt : 0);
-        // Older clients only have a whole-library timestamp. Treat it as a
-        // key update only when they send actual exercises; an empty legacy
-        // snapshot must never erase another device's saved routine.
-        const newRevision = Number(incomingLibraryKeyUpdatedAt[key]) || (newList.length ? incomingLibraryUpdatedAt : 0);
+        const oldValue = previousLibrary[key];
+        const newValue = incomingLibrary[key];
+        const oldPresent = Object.prototype.hasOwnProperty.call(previousLibrary, key);
+        const newPresent = Object.prototype.hasOwnProperty.call(incomingLibrary, key);
+        const oldHasItems = Array.isArray(oldValue) && oldValue.length > 0;
+        const newHasItems = Array.isArray(newValue) && newValue.length > 0;
+        const oldRevision = Number(previousLibraryKeyUpdatedAt[key]) || (oldPresent ? previousLibraryUpdatedAt : 0);
+        // Explicit marker objects (archived/deleted/restored) are first-class
+        // values. Empty legacy arrays remain non-authoritative without a key revision.
+        const newRevision = Number(incomingLibraryKeyUpdatedAt[key]) || ((newHasItems || (newPresent && !Array.isArray(newValue))) ? incomingLibraryUpdatedAt : 0);
         const staleLegacyClient = previousLibraryVersion >= 79 && incomingLibraryVersion < 79;
-        const takeIncoming = !staleLegacyClient && (newRevision > oldRevision || (newRevision === oldRevision && incomingLibraryVersion >= 79 && Object.prototype.hasOwnProperty.call(incomingLibrary, key)));
+        const takeIncoming = !staleLegacyClient && (newRevision > oldRevision || (newRevision === oldRevision && incomingLibraryVersion >= 79 && newPresent));
         if (takeIncoming) {
-          library[key] = newList;
+          if (newPresent) library[key] = newValue;
           if (newRevision) libraryKeyUpdatedAt[key] = newRevision;
         } else {
-          if (Object.prototype.hasOwnProperty.call(previousLibrary, key)) library[key] = oldList;
+          if (oldPresent) library[key] = oldValue;
           if (oldRevision) libraryKeyUpdatedAt[key] = oldRevision;
         }
       }
@@ -95,7 +122,8 @@ export default async (req) => {
       libraryKeyUpdatedAt,
       // Merge by date during ordinary sync so a partial cache cannot wipe
       // history. An explicit backup restore replaces the full dated dataset.
-      logs: replaceAll ? (body.logs || {}) : { ...(previous?.logs || {}), ...(body.logs || {}) },
+      logs: replaceAll ? (body.logs || {}) : mergeDatedRecords(previous?.logs, body.logs),
+      coachData: replaceAll ? (body.coachData || {}) : mergeRecord(previous?.coachData || {}, body.coachData || {}),
       bank,
       bankUpdatedAt,
       bankResetVersion,

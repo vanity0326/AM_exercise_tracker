@@ -1,0 +1,12 @@
+Version 80 — Performance Dashboard foundation
+
+- Bumped the application display version to v80.
+- Added the visual “Hey, You're Doing This!” encouragement panel to the opening At a Glance dashboard. It uses the selected week's saved training-day records and does not invent workout achievements.
+- Removed the Achilles/PT rotation and rehabilitation prompts from the main day and week dashboards. The separate rehabilitation resource remains in the project but is no longer promoted as the first thing the user sees.
+- Clarified additional activity/finisher controls as optional activities. Strength routines remain separate from optional cardio; the app does not automatically add cardio to a strength workout.
+- Kept the existing date-based planner, workout history, exercise lists, supersets, progression controls, classes, backup/restore, and sync architecture intact.
+- Updated root, site, and public app copies and service-worker cache version references.
+
+Important scope note:
+- Version 80 is a dashboard and UX foundation release. It does not yet implement the full adaptive 12-week progression engine, Apple Health export importer, readiness scoring, monthly coaching reports, or automatic commitment-aware rescheduling described in the planning discussion. Those require additional feature work and validation before they can be represented as complete.
+- Existing data keys and server data schema are preserved for compatibility. Back up the tracker before replacing a deployed copy.

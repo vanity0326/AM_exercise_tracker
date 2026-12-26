@@ -1,5 +1,5 @@
 // ---------- Data ----------
-const APP_VERSION = "v79";
+const APP_VERSION = "v82";
 // Day "type" is now something you assign per date from the Log tab,
 // not a fixed weekly rotation. Every loggable day works identically — its
 // own exercise list, bank-integrated add/edit, circuits, and an optional
@@ -607,6 +607,7 @@ let state = {
   routineBuilderListKey: "upper",
   routineNotice: "",
   runCalIdx: null, // which calendar week the Run tab is showing (null = current)
+  coachSection: "overview",
 };
 
 // The standalone file preview uses the live site's verified Monday snapshot
@@ -839,6 +840,7 @@ function render() {
   if (state.tab === "history") app.appendChild(renderHistory());
   if (state.tab === "classes") app.appendChild(renderClasses());
   if (state.tab === "progress") app.appendChild(renderProgress());
+  if (state.tab === "coach") app.appendChild(renderTrainingCoach());
   if (state.tab === "routines") app.appendChild(renderRoutines());
 
   if (state.tab === "today" && selectedDayInfo()) app.appendChild(renderFab());
@@ -886,7 +888,7 @@ function setSyncStatus(next) {
 
 function renderTabs() {
   const wrap = el(`<div class="tabs"></div>`);
-  [["overview", "AT A GLANCE"], ["plan", "PLAN"], ["today", "LOG"], ["routines", "ROUTINES"], ["run", "RUN"], ["history", "HISTORY"], ["classes", "CLASSES"], ["progress", "PROGRESS"]].forEach(([id, label]) => {
+  [["overview", "AT A GLANCE"], ["plan", "PLAN"], ["today", "LOG"], ["routines", "ROUTINES"], ["coach", "COACH"], ["run", "RUN"], ["history", "HISTORY"], ["classes", "CLASSES"], ["progress", "PROGRESS"]].forEach(([id, label]) => {
     const btn = el(`<button class="tab-btn ${state.tab === id ? "active" : ""}">${label}</button>`);
     btn.onclick = () => { state.tab = id; render(); };
     wrap.appendChild(btn);
@@ -1532,6 +1534,26 @@ function renderOverviewModeToggle(activeMode) {
   });
   return toggle;
 }
+function renderHeyYoureDoingThis(date) {
+  const weekStart = overviewWeekStart(date);
+  let completed = 0;
+  for (let i = 0; i < 7; i++) {
+    const iso = addDaysIso(weekStart, i);
+    if (dayLogHasRealData(logs[iso], iso)) completed++;
+  }
+  const messages = [
+    "You are building strength, endurance, and habits that last.",
+    "Every completed session is evidence that you're moving forward.",
+    "Progress is built one deliberate workout at a time.",
+    "You don't need a perfect week. Keep making the next good choice."
+  ];
+  const dayNumber = Number(date.slice(-2)) || 1;
+  const card = el(`<section class="hey-doing-this"><div class="hey-kicker">A REMINDER</div><h2>HEY, YOU'RE DOING THIS! <span aria-hidden="true">✦</span></h2><p class="hey-message"></p><div class="hey-foot"><strong class="hey-count"></strong><span>logged training days this week</span></div></section>`);
+  card.querySelector('.hey-message').textContent = messages[(dayNumber - 1) % messages.length];
+  card.querySelector('.hey-count').textContent = String(completed);
+  return card;
+}
+
 function renderDayOverview() {
   const date = state.selectedDate;
   const label = overviewDayLabel(date);
@@ -1544,6 +1566,7 @@ function renderDayOverview() {
   dateTools.appendChild(renderOverviewModeToggle("day"));
   dateTools.appendChild(renderDateButton(date, iso => { state.selectedDate = iso; state.selectedDayId = null; state.editScope = "routine"; render(); }, "overview-date"));
   wrap.appendChild(hero);
+  wrap.appendChild(renderHeyYoureDoingThis(date));
 
   const grid = el(`<div class="overview-grid"><div class="overview-main"></div><aside class="overview-side"></aside></div>`);
   const main = grid.querySelector(".overview-main");
@@ -1583,19 +1606,6 @@ function renderDayOverview() {
     main.appendChild(cardio);
   }
 
-  const pt = overviewPT(date);
-  const ptCard = el(`<section class="overview-card overview-pt"><div class="overview-card-head"><div><h2>Achilles PT</h2><p class="overview-muted"></p></div><span class="overview-pill gold"></span></div></section>`);
-  ptCard.querySelector(".overview-muted").textContent = pt.title;
-  ptCard.querySelector(".overview-pill").textContent = pt.minutes;
-  pt.items.forEach(([name,dose,instruction]) => {
-    const row = el(`<div class="overview-pt-row"><strong></strong><span></span><p></p></div>`);
-    row.querySelector("strong").textContent = name;
-    row.querySelector("span").textContent = dose;
-    row.querySelector("p").textContent = instruction;
-    ptCard.appendChild(row);
-  });
-  side.appendChild(ptCard);
-  side.appendChild(el(`<section class="overview-card"><div class="overview-card-head"><div><h2>Recovery</h2></div></div><div class="overview-recovery"><strong>Heel check-in</strong><p>Pay attention during and after activity, and to next-morning stiffness. If symptoms trend upward or affect walking, reduce loading and contact your PT.</p></div></section>`));
   wrap.appendChild(grid);
   return wrap;
 }
@@ -1617,17 +1627,12 @@ function renderWeekOverview() {
   print.onclick = () => window.print();
   controls.append(previous, choose, next, print);
   wrap.appendChild(top);
-  const ptNote = el(`<p class="overview-muted"></p>`);
-  const nextPTNames = {1:"Day 1 — Existing PT routine",2:"Day 2 — Towel Day",3:"Day 3 — Feet Flex & Stretch"};
-  ptNote.textContent = "PT rotation: next is " + nextPTNames[overviewPTNextDay()] + ". It advances only when a session is marked complete; rest days do not advance it.";
-  wrap.appendChild(ptNote);
-
   const days = el(`<div class="week-overview-days"></div>`);
   for (let i = 0; i < 7; i++) {
     const date = addDaysIso(weekStart, i);
     const dateObj = new Date(date + "T12:00:00");
     const weekday = dateObj.toLocaleDateString(undefined, { weekday:"long" });
-    const day = el(`<section class="week-overview-day"><div class="week-overview-date"><span class="week-overview-weekday"></span><strong></strong></div><div class="week-overview-plan"></div><div class="week-overview-activities"></div><div class="week-overview-pt"></div></section>`);
+    const day = el(`<section class="week-overview-day"><div class="week-overview-date"><span class="week-overview-weekday"></span><strong></strong></div><div class="week-overview-plan"></div><div class="week-overview-activities"></div></section>`);
     day.querySelector(".week-overview-weekday").textContent = weekday;
     day.querySelector(".week-overview-date strong").textContent = dateObj.toLocaleDateString(undefined, { month:"short", day:"numeric" });
     const plan = overviewDayLabel(date);
@@ -1650,17 +1655,6 @@ function renderWeekOverview() {
       });
     }
 
-    const pt = overviewPT(date, true);
-    const ptHolder = day.querySelector(".week-overview-pt");
-    const ptHead = el(`<div class="week-overview-pt-title"></div>`);
-    ptHead.textContent = `ACHILLES PT · ${pt.title}${pt.minutes ? " · " + pt.minutes : ""}`;
-    ptHolder.appendChild(ptHead);
-    pt.items.forEach(([name, dose]) => {
-      const item = el(`<div class="week-overview-pt-item"><strong></strong><span></span></div>`);
-      item.querySelector("strong").textContent = name;
-      item.querySelector("span").textContent = dose;
-      ptHolder.appendChild(item);
-    });
     days.appendChild(day);
   }
   wrap.appendChild(days);
@@ -1883,7 +1877,7 @@ function renderFinisherSection(dayId, todayLog, sharedTabCursor, excludedNames =
   const finisherExercises = getExerciseList(state.selectedDate, fKey).filter(ex => !excludedNames.has(bankKey(ex.name || "")));
 
   if (finisherExercises.length > 0) {
-    wrap.appendChild(el(`<div class="finisher-heading">🏃 Additional Activities / Finishers</div>`));
+    wrap.appendChild(el(`<div class="finisher-heading">＋ Optional Additional Activities</div>`));
     const tabCursor = sharedTabCursor || makeTabCursor();
     const plan = buildRenderPlan(finisherExercises);
     plan.forEach((item) => {
@@ -1904,7 +1898,7 @@ function renderFinisherSection(dayId, todayLog, sharedTabCursor, excludedNames =
     groupBtn.onclick = () => openGroupModal(fKey);
     wrap.appendChild(groupBtn);
   }
-  const addBtn = el(`<button class="finisher-add-btn">🏃 + Add Activity / Finisher</button>`);
+  const addBtn = el(`<button class="finisher-add-btn">＋ Add Optional Activity</button>`);
   addBtn.onclick = () => openAddExerciseModal(fKey);
   wrap.appendChild(addBtn);
 
@@ -2868,6 +2862,146 @@ function renderStrengthProgress() {
     tableWrap.appendChild(table);
   }
   return card;
+}
+
+// ---------- Version 81: adaptive training coach ----------
+const COACH_STORE_KEY = "total-transformation-coach-v82";
+function coachLoad() {
+  try {
+    const current=localStorage.getItem(COACH_STORE_KEY);
+    if(current) return JSON.parse(current)||{};
+    const prior=localStorage.getItem("total-transformation-coach-v81");
+    if(prior){const data=JSON.parse(prior)||{};localStorage.setItem(COACH_STORE_KEY,JSON.stringify(data));return data;}
+    return {};
+  } catch { return {}; }
+}
+let coachData = coachLoad();
+function coachSave() { localStorage.setItem(COACH_STORE_KEY, JSON.stringify(coachData)); }
+function coachDate() { return state.selectedDate || todayISO(); }
+function coachWeekStart(date) { return overviewWeekStart(date); }
+function coachReadiness(date) { return coachData.readiness?.[date] || {}; }
+function coachSetReadiness(date, field, value) { coachData.readiness ||= {}; coachData.readiness[date] ||= {}; coachData.readiness[date][field] = value; coachSave(); }
+function coachCommitments() { return Array.isArray(coachData.commitments) ? coachData.commitments : []; }
+function coachExerciseHistory(exId) {
+  const out=[];
+  Object.keys(logs||{}).sort().forEach(date=>{
+    const entry=logs[date]?.entries?.[exId];
+    const sets=(entry?.sets||[]).filter(x=>x.reps!=null && x.weight!=null);
+    if(sets.length) out.push({date,sets,weight:Math.max(...sets.map(x=>Number(x.weight)||0)),allTop:sets.every(x=>Number(x.reps)>=12)});
+  });
+  return out;
+}
+function coachRecommendations() {
+  const defs={};
+  Object.values(library||{}).forEach(list=>(list||[]).forEach(ex=>{if(ex?.id)defs[ex.id]=ex;}));
+  const result=[];
+  Object.entries(defs).forEach(([id,ex])=>{
+    if(ex.trackType && ex.trackType!=="weight") return;
+    const h=coachExerciseHistory(id); if(!h.length) return;
+    const last=h[h.length-1], target=Number(ex.targetReps||12);
+    const complete=last.sets.length>0 && last.sets.every(x=>Number(x.reps)>=target);
+    const check=coachData.exerciseChecks?.[id] || null;
+    const effortReady=check && check.form==='good' && Number(check.rir)>=1 && Number(check.rir)<=3;
+    const progress=complete && effortReady;
+    result.push({id,name:ex.name||"Exercise",date:last.date,weight:last.weight,sets:last.sets.length,complete,effortReady,check,action:progress?"All sets reached the rep target and effort/form check is appropriate: consider the next manageable increment.":complete?"Rep target reached. Confirm good form and 1–3 reps in reserve before increasing.":"Maintain resistance and build repetitions toward the target.",target});
+  });
+  return result.sort((a,b)=>(a.complete===b.complete? a.name.localeCompare(b.name):a.complete?-1:1)).slice(0,8);
+}
+function coachWeekCounts(date) {
+  const start=coachWeekStart(date); let strength=0,swim=0,pilates=0,walk=0;
+  for(let i=0;i<7;i++) { const d=addDaysIso(start,i), log=logs[d]||{}; if(Object.keys(log.entries||{}).length) strength++;
+    const activities=overviewActivitiesFor(d); activities.forEach(a=>{const n=(a.name||"").toLowerCase(); if(n.includes("swim"))swim++; if(n.includes("pilates"))pilates++; if(n.includes("walk"))walk++;});
+  }
+  return {strength,swim,pilates,walk};
+}
+function coachHealthType(type) {
+  const map={HKWorkoutActivityTypeSwimming:"Swimming",HKWorkoutActivityTypeTraditionalStrengthTraining:"Strength",HKWorkoutActivityTypeFunctionalStrengthTraining:"Strength",HKWorkoutActivityTypeWalking:"Walking",HKWorkoutActivityTypeElliptical:"Elliptical",HKWorkoutActivityTypeCycling:"Cycling",HKWorkoutActivityTypeStairs:"StairMaster",HKWorkoutActivityTypeStairClimbing:"StairMaster",HKWorkoutActivityTypePilates:"Pilates",HKWorkoutActivityTypeRunning:"Running",HKWorkoutActivityTypeYoga:"Yoga",HKWorkoutActivityTypeWaterFitness:"Water Fitness"};
+  return map[type] || null;
+}
+function coachImportHealthXML(xmlText) {
+  // Apple Health export.xml is parsed locally in the browser; no health data is uploaded.
+  const workouts=[]; const re=/<Workout\b([^>]*)>/g; let m;
+  const attr=(str,key)=>{const x=str.match(new RegExp('(?:^|\\s)'+key+'="([^"]*)"'));return x?x[1]:'';};
+  while((m=re.exec(xmlText))!==null){const a=m[1], type=attr(a,'workoutActivityType'), category=coachHealthType(type); if(!category)continue;
+    const start=attr(a,'startDate'), end=attr(a,'endDate'), date=start.slice(0,10), duration=Number(attr(a,'duration'))||0;
+    if(!date)continue; workouts.push({id:'ah-'+[type,start,end].join('|'),date,category,minutes:Math.round(duration*10)/10,source:attr(a,'sourceName')});
+  }
+  const existing=new Set((coachData.healthWorkouts||[]).map(x=>x.id));
+  const fresh=workouts.filter(x=>!existing.has(x.id));
+  coachData.healthWorkouts=[...(coachData.healthWorkouts||[]),...fresh].sort((a,b)=>a.date.localeCompare(b.date));
+  // Keep swim history separate from manually entered records; do not invent Zone 2 minutes.
+  const knownSwims=new Set((coachData.swims||[]).filter(x=>x.healthImport).map(x=>x.importId));
+  const swims=fresh.filter(x=>x.category==='Swimming'&&!knownSwims.has(x.id)).map(x=>({id:'sw-'+x.id,importId:x.id,date:x.date,yards:0,minutes:x.minutes,zone2:0,hr:0,notes:'Imported from Apple Health. Distance and Zone 2 minutes were not available in the workout summary.',healthImport:true}));
+  coachData.swims=[...(coachData.swims||[]),...swims]; coachData.healthImport={date:new Date().toISOString(),workouts:fresh.length,swims:swims.length}; coachSave();
+  return {workouts:fresh.length,swims:swims.length,total:coachData.healthWorkouts.length};
+}
+function coachAvailabilityFor(date) {
+  const active=coachCommitments().filter(x=>date>=x.start && date<=(x.end||x.start));
+  if(active.some(x=>x.impact==='busy'))return {state:'unavailable',items:active};
+  if(active.some(x=>x.impact==='limited'))return {state:'limited',items:active};
+  return {state:'available',items:active};
+}
+function coachReportStats(date) {
+  const start=coachWeekStart(date), end=addDaysIso(start,6), week=(coachData.healthWorkouts||[]).filter(x=>x.date>=start&&x.date<=end);
+  const swims=(coachData.swims||[]).filter(x=>x.date>=start&&x.date<=end);
+  const zone2=swims.reduce((n,x)=>n+(Number(x.zone2)||0),0);
+  const strengthDays=new Set(Object.keys(logs||{}).filter(d=>d>=start&&d<=end&&Object.keys(logs[d]?.entries||{}).length)).size;
+  return {week,swims,zone2,strengthDays};
+}
+
+function renderTrainingCoach() {
+  const wrap=el(`<main class="coach-page"><section class="coach-hero"><div class="coach-kicker">YOUR PERSONAL TRAINING SYSTEM</div><h1>Training Progression</h1><p>Build consistency. Build capacity. Measure real improvement.</p></section><div class="coach-tabs"><button data-section="overview">Overview</button><button data-section="strength">Strength coach</button><button data-section="swimming">Swimming</button><button data-section="schedule">Availability</button><button data-section="readiness">Readiness</button><button data-section="reports">Reports</button></div><div class="coach-content"></div></main>`);
+  wrap.querySelectorAll('.coach-tabs button').forEach(b=>{b.classList.toggle('active',b.dataset.section===state.coachSection);b.onclick=()=>{state.coachSection=b.dataset.section;render();};});
+  const content=wrap.querySelector('.coach-content'), date=coachDate(), counts=coachWeekCounts(date);
+  if(state.coachSection==='overview') {
+    const card=el(`<section class="coach-card"><div class="coach-kicker">12-WEEK PERFORMANCE PROGRAM</div><h2>Your training block</h2><p>Weeks 1–4 Foundation · Weeks 5–8 Development · Weeks 9–11 Performance · Week 12 Evaluation</p><div class="coach-grid"><div><strong>${counts.strength}</strong><span>Logged strength days this week</span></div><div><strong>${counts.swim}</strong><span>Recorded swim activities</span></div><div><strong>${counts.pilates}</strong><span>Pilates activities</span></div><div><strong>${counts.walk}</strong><span>Walking activities</span></div></div><p class="coach-note">Counts reflect existing logged records where activity names are identifiable. They are not completion grades.</p></section>`);
+    content.appendChild(card);
+    const recs=coachRecommendations(); const r=el(`<section class="coach-card"><h2>Strength progression opportunities</h2><p>Recommendations use your most recent saved sets. Confirm form and effort before increasing resistance.</p><div class="coach-recommendations"></div></section>`);
+    const list=r.querySelector('.coach-recommendations');
+    if(!recs.length) list.appendChild(el(`<p class="coach-note">Log weighted exercises to begin receiving exercise-specific recommendations.</p>`));
+    recs.forEach(x=>{const row=el(`<article class="coach-rec"><strong></strong><span></span><small></small></article>`);row.querySelector('strong').textContent=x.name;row.querySelector('span').textContent=`Last logged: ${x.weight} lb · ${x.sets} sets`;row.querySelector('small').textContent=x.action;list.appendChild(row);});
+    content.appendChild(r);
+    const c=el(`<section class="coach-card"><h2>Commitments coming up</h2><p>Add one-off or date-range commitments. The coach will treat those dates as unavailable when suggesting a schedule.</p><button class="btn-primary" id="coach-add-commit">+ Add commitment</button><div class="coach-commit-list"></div></section>`);
+    c.querySelector('#coach-add-commit').onclick=()=>{state.coachSection='schedule';render();};
+    coachCommitments().forEach(item=>c.querySelector('.coach-commit-list').appendChild(el(`<div class="coach-rec"><strong>${safeText(item.name)}</strong><span>${safeText(item.start)}${item.end&&item.end!==item.start?' – '+safeText(item.end):''}</span></div>`)));
+    content.appendChild(c);
+  } else if(state.coachSection==='strength') {
+    const recs=coachRecommendations();
+    content.appendChild(el(`<section class="coach-card"><h2>Progressive overload</h2><p>Use the Build & Burn prescriptions as the source of truth. Increase resistance only after all prescribed sets reach the top of their repetition range with good form and approximately 1–3 reps in reserve. Supersets are optional; cardio is never added automatically.</p><div class="coach-callout">A recommendation is guidance, not an automatic change to your routine.</div></section>`));
+    const card=el(`<section class="coach-card"><h2>Exercise review</h2><div class="coach-recommendations"></div></section>`); const list=card.querySelector('.coach-recommendations');
+    if(!recs.length)list.appendChild(el(`<p class="coach-note">No weighted exercise history found yet.</p>`));
+    recs.forEach(x=>{const row=el(`<article class="coach-rec"><strong></strong><span></span><small></small><div class="coach-effort"><label>Form<select aria-label="Form quality"><option value="">Assess form…</option><option value="good">Good</option><option value="needs-work">Needs work</option></select></label><label>Reps in reserve<select aria-label="Reps in reserve"><option value="">Choose…</option><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4+</option></select></label><button class="btn-secondary">Save assessment</button></div></article>`);row.querySelector('strong').textContent=x.name;row.querySelector('span').textContent=`${x.weight} lb · ${x.sets} completed sets · ${fmtDate(x.date)}`;row.querySelector('small').textContent=x.action;const form=row.querySelector('.coach-effort'),saved=x.check||{};form.querySelectorAll('select')[0].value=saved.form||'';form.querySelectorAll('select')[1].value=saved.rir??'';form.querySelector('button').onclick=()=>{coachData.exerciseChecks ||= {};coachData.exerciseChecks[x.id]={form:form.querySelectorAll('select')[0].value,rir:form.querySelectorAll('select')[1].value,date:todayISO()};coachSave();render();};list.appendChild(row);});content.appendChild(card);
+  } else if(state.coachSection==='swimming') {
+    coachData.swims ||= [];
+    const currentWeek=coachWeekStart(date), weekSwims=coachData.swims.filter(x=>x.date>=currentWeek&&x.date<=addDaysIso(currentWeek,6));
+    const zone2=weekSwims.reduce((n,x)=>n+(Number(x.zone2)||0),0), yards=weekSwims.reduce((n,x)=>n+(Number(x.yards)||0),0);
+    const card=el(`<section class="coach-card"><h2>Swimming development</h2><p>Build from your existing swimming experience. Track distance and accumulated Zone 2 minutes separately; distance alone does not establish aerobic intensity.</p><div class="coach-grid"><div><strong>${zone2}</strong><span>Zone 2 minutes this week</span></div><div><strong>${yards.toLocaleString()}</strong><span>Yards this week</span></div><div><strong>${weekSwims.length}</strong><span>Recorded sessions</span></div><div><strong>30 min</strong><span>Long-term Zone 2 objective</span></div></div><div class="coach-callout">Use a reliable heart-rate reading alongside breathing and perceived effort. Swimming wrist heart-rate readings can be imperfect; do not chase a number at the expense of safe, comfortable technique.</div></section>`);
+    const importCard=el(`<section class="coach-card"><h2>Import Apple Health history</h2><p>Select the <strong>export.xml</strong> file inside your Apple Health export ZIP. Processing happens locally in this browser. Imported workouts are deduplicated. Apple Health workout summaries do not reliably provide swimming Zone 2 minutes, so those remain blank rather than being guessed.</p><label>Apple Health export.xml<input id="coach-health-xml" type="file" accept=".xml,text/xml,application/xml"></label><div class="coach-callout" id="coach-health-result">${coachData.healthImport?`Last import: ${coachData.healthImport.workouts} new workouts, ${coachData.healthImport.swims} swims.`:'No Apple Health import recorded yet.'}</div></section>`);
+    importCard.querySelector('#coach-health-xml').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;const result=importCard.querySelector('#coach-health-result');try{result.textContent='Reading and importing locally…';const xml=await file.text();const out=coachImportHealthXML(xml);result.textContent=`Import complete: ${out.workouts} new workouts, including ${out.swims} swims. ${out.total} historical workouts are now available in Reports.`;render();}catch(err){result.textContent='Could not read this export.xml file. Extract export.xml from the Apple Health ZIP and try again.';}};
+    const formCard=el(`<section class="coach-card"><h2>Record a swim</h2><form id="coach-swim-form"><label>Date<input type="date" name="date" required value="${date}"></label><div class="coach-form-row"><label>Distance (yards)<input type="number" name="yards" min="0" step="25" placeholder="1000"></label><label>Total minutes<input type="number" name="minutes" min="0" step="1" placeholder="40"></label></div><div class="coach-form-row"><label>Zone 2 minutes<input type="number" name="zone2" min="0" step="1" placeholder="20"></label><label>Average heart rate<input type="number" name="hr" min="0" max="220" placeholder="125"></label></div><label>Notes<input name="notes" placeholder="Technique, rests, how it felt"></label><button class="btn-primary" type="submit">Save swim</button></form></section>`);
+    formCard.querySelector('form').onsubmit=e=>{e.preventDefault();const f=new FormData(e.currentTarget);const entry={id:Date.now().toString(),date:String(f.get('date')),yards:Number(f.get('yards'))||0,minutes:Number(f.get('minutes'))||0,zone2:Number(f.get('zone2'))||0,hr:Number(f.get('hr'))||0,notes:String(f.get('notes')||'')};coachData.swims.push(entry);coachSave();render();};
+    const history=el(`<section class="coach-card"><h2>Recent swim records</h2><div class="coach-recommendations"></div></section>`);const list=history.querySelector('.coach-recommendations');
+    coachData.swims.slice().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,12).forEach(x=>{const row=el(`<article class="coach-rec"><strong></strong><span></span><small></small></article>`);row.querySelector('strong').textContent=fmtDate(x.date);row.querySelector('span').textContent=`${x.yards.toLocaleString()} yd · ${x.minutes} min`;row.querySelector('small').textContent=`Zone 2: ${x.zone2} min${x.hr?' · Avg HR '+x.hr+' bpm':''}${x.notes?' · '+x.notes:''}`;list.appendChild(row);});
+    content.append(card,importCard,formCard,history);
+  } else if(state.coachSection==='schedule') {
+    const card=el(`<section class="coach-card"><h2>Flexible availability</h2><p>All seven days are available by default. Add a commute, tournament, appointment, or other commitment only when it actually applies. A date-range commitment temporarily changes that day's availability; no weekday is permanently blocked.</p><div class="coach-availability-week"></div><form id="coach-commit-form"><label>Commitment name<input name="name" required placeholder="Work commute, tournament, appointment"></label><div class="coach-form-row"><label>Start date<input type="date" name="start" required value="${date}"></label><label>End date<input type="date" name="end" value="${date}"></label></div><label>Availability impact<select name="impact"><option value="busy">Unavailable for gym</option><option value="limited">Limited time</option><option value="flex">Flexible / note only</option></select></label><button class="btn-primary" type="submit">Save commitment</button></form><div class="coach-commit-list"></div></section>`);
+    const availability=card.querySelector('.coach-availability-week');for(let i=0;i<7;i++){const d=addDaysIso(coachWeekStart(date),i),a=coachAvailabilityFor(d),row=el(`<div class="coach-rec"><strong></strong><span></span></div>`);row.querySelector('strong').textContent=new Date(d+'T12:00:00').toLocaleDateString(undefined,{weekday:'long',month:'short',day:'numeric'});row.querySelector('span').textContent=a.state==='available'?'Available':a.state==='limited'?'Limited':'Unavailable';availability.appendChild(row);}
+    card.querySelector('form').onsubmit=e=>{e.preventDefault();const f=new FormData(e.currentTarget);coachData.commitments ||= [];coachData.commitments.push({id:Date.now().toString(),name:String(f.get('name')),start:String(f.get('start')),end:String(f.get('end')||f.get('start')),impact:String(f.get('impact'))});coachSave();render();};
+    const list=card.querySelector('.coach-commit-list');coachCommitments().forEach(item=>{const row=el(`<article class="coach-rec"><strong></strong><span></span><button class="btn-secondary">Remove</button></article>`);row.querySelector('strong').textContent=item.name;row.querySelector('span').textContent=`${item.start} – ${item.end||item.start}`;row.querySelector('button').onclick=()=>{coachData.commitments=coachCommitments().filter(x=>x.id!==item.id);coachSave();render();};list.appendChild(row);});content.appendChild(card);
+  } else if(state.coachSection==='reports') {
+    const stats=coachReportStats(date), all=coachData.healthWorkouts||[], totalMinutes=all.reduce((n,x)=>n+(Number(x.minutes)||0),0);
+    const byType={};all.forEach(x=>byType[x.category]=(byType[x.category]||0)+1);
+    const card=el(`<section class="coach-card"><div class="coach-kicker">WEEKLY PERFORMANCE REVIEW</div><h2>Your training, in context</h2><p>Week of ${safeText(fmtDate(stats.week.length?stats.week[0].date:coachWeekStart(date)))}</p><div class="coach-grid"><div><strong>${stats.strengthDays}</strong><span>Strength logging days</span></div><div><strong>${stats.swims.length}</strong><span>Swim records</span></div><div><strong>${stats.zone2}</strong><span>Recorded Zone 2 minutes</span></div><div><strong>${stats.week.length}</strong><span>Imported workouts this week</span></div></div><p class="coach-note">Zone 2 totals include only values you explicitly record. Imported Apple Health workout summaries are not converted into estimated Zone 2 time.</p></section>`);
+    const history=el(`<section class="coach-card"><h2>Imported Apple Health history</h2><p>${all.length?`Imported ${all.length} workouts · ${Math.round(totalMinutes)} total workout minutes.`:'No historical Apple Health workouts imported yet. Visit Swimming to import export.xml.'}</p><div class="coach-recommendations"></div></section>`);const list=history.querySelector('.coach-recommendations');Object.entries(byType).sort((a,b)=>b[1]-a[1]).forEach(([name,count])=>{const row=el(`<article class="coach-rec"><strong></strong><span></span></article>`);row.querySelector('strong').textContent=name;row.querySelector('span').textContent=count+' workouts';list.appendChild(row);});
+    const milestones=el(`<section class="coach-card"><h2>Hey, You're Doing This!</h2><p>Celebrate verified progress: completed workouts, new exercise bests, swimming endurance, Zone 2 minutes, and Pilates attendance. The app will not invent achievements when records are missing.</p><div class="coach-callout">Your historical activity is a baseline, not a score. Progress is measured against your own previous performance.</div></section>`);content.append(card,history,milestones);
+  } else {
+    const r=coachReadiness(date); const card=el(`<section class="coach-card"><h2>Training readiness</h2><p>A brief check-in helps you decide whether to train as planned, reduce intensity, or recover.</p><form id="coach-ready-form"><label>Energy<select name="energy"><option value="">Choose…</option><option>Low</option><option>Moderate</option><option>High</option></select></label><label>Sleep<select name="sleep"><option value="">Choose…</option><option>Poor</option><option>Fair</option><option>Good</option></select></label><label>Muscle soreness<select name="soreness"><option value="">Choose…</option><option>None</option><option>Mild</option><option>Moderate</option><option>High</option></select></label><label>Discomfort or pain<select name="pain"><option value="">Choose…</option><option>No</option><option>Yes</option></select></label><button class="btn-primary" type="submit">Save readiness check-in</button></form><div class="coach-callout" id="coach-ready-result"></div></section>`);
+    const form=card.querySelector('form');['energy','sleep','soreness','pain'].forEach(k=>{form.elements[k].value=r[k]||'';});
+    form.onsubmit=e=>{e.preventDefault();const f=new FormData(form);coachData.readiness ||= {};coachData.readiness[date]=Object.fromEntries(f.entries());coachSave();render();};
+    const result=card.querySelector('#coach-ready-result'); if(r.energy){const cautious=r.energy==='Low'||r.sleep==='Poor'||r.soreness==='High'||r.pain==='Yes';result.textContent=cautious?'Consider reducing intensity or choosing recovery. Pain or concerning symptoms should not be trained through.':'Your check-in does not flag an obvious reason to change the plan. Use your judgment and exercise technique.';} else result.textContent='Complete the check-in to record how you feel today.';
+    content.appendChild(card);
+  }
+  return wrap;
 }
 
 function renderProgress() {

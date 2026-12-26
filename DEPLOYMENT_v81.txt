@@ -1,0 +1,12 @@
+VERSION 81 — TRAINING PROGRESSION COACH FOUNDATION
+
+Deploy the contents of this folder to the existing site using the same hosting configuration as Version 80.
+
+Before deployment:
+1. Export a backup from the current tracker.
+2. Keep the existing Netlify environment variables and Blobs configuration unchanged.
+3. Deploy the complete folder, not only app.js.
+
+Version 81 adds a COACH tab with strength progression review, flexible commitment records, and daily readiness check-ins. Existing workout records remain in their original storage. Coach preferences and check-ins are stored locally on the device in a separate key.
+
+This is a functional first coaching layer. Apple Health historical import, automated planner rescheduling, and full swim-specific progression are future additions and are not represented as complete.

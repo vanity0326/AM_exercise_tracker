@@ -1,0 +1,9 @@
+Version 101 — release identity update
+
+- Renamed the corrected date-driven Version 100 package to Version 101.
+- Updated the visible app version to v101.
+- Updated the service-worker cache namespace to iron-log-v101.0 so clients do not reuse the prior release cache.
+- Updated package folder, test filenames, test output labels, and README references.
+- Preserved the date-driven planning, At a Glance, saved-routine removal, and sync-recovery corrections from the corrected Version 100 package.
+- Preserved the one-time legacy-plan cleanup marker to avoid rerunning a migration that may already have run on existing installations.
+- No deployment or live Netlify data changes were performed.

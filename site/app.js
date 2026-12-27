@@ -1,5 +1,5 @@
 // ---------- Data ----------
-const APP_VERSION = "v100";
+const APP_VERSION = "v101";
 // Day "type" is now something you assign per date from the Log tab,
 // not a fixed weekly rotation. Every loggable day works identically — its
 // own exercise list, bank-integrated add/edit, circuits, and an optional
@@ -1191,37 +1191,27 @@ function planOptionLabel(value, plan = null) {
 }
 function planForDate(date) { return logs[date]?.plan || {}; }
 
-// Preload the six-week strength block once. Existing dated plans are preserved;
-// blank dates receive editable suggestions, never locked appointments.
-// Remove only untouched suggestions and auto-installed starter routines from
-// the retired Version 70 holiday block. Keep edited dates and workout history.
-const V70_HOLIDAY_ASSIGNMENTS = {
-  "2026-11-23":"lower", "2026-11-24":"upper", "2026-11-25":"swim", "2026-11-27":"upper-b", "2026-11-28":"lower-b",
-  "2026-11-30":"lower", "2026-12-01":"upper", "2026-12-02":"swim", "2026-12-03":"lower-b", "2026-12-04":"upper-b",
-  "2026-12-07":"lower", "2026-12-08":"upper", "2026-12-09":"swim", "2026-12-10":"lower-b", "2026-12-11":"upper-b",
-  "2026-12-14":"lower", "2026-12-15":"upper", "2026-12-16":"swim", "2026-12-17":"lower-b", "2026-12-18":"upper-b",
-  "2026-12-21":"lower", "2026-12-22":"upper", "2026-12-23":"swim", "2026-12-24":"lower-b", "2026-12-26":"upper-b",
-  "2026-12-28":"lower", "2026-12-29":"upper", "2026-12-30":"swim", "2026-12-31":"lower-b", "2027-01-02":"upper-b", "2027-01-03":"rest"
-};
+// Retire legacy date-stamped suggestions without maintaining a calendar map.
+// Plans are date-driven: an explicitly edited plan remains; an untouched
+// migration suggestion is removed regardless of weekday or calendar date.
 function removeHolidayBlockDefaults() {
-  const marker = "iron-log-v75-holiday-block-removed";
+  const marker = "iron-log-v100-date-driven-plan-cleanup";
   let changed = false, logsChanged = false, libraryChanged = false, bankChanged = false, designationsChanged = false;
   const planKeys = new Set(["primary", "isCommute", "setDayType", "v70Suggested", "v72Suggested"]);
   Object.entries(logs || {}).forEach(([date, day]) => {
     const plan = day?.plan;
     if (!plan || (!plan.v70Suggested && !plan.v72Suggested)) return;
-    const expected = V70_HOLIDAY_ASSIGNMENTS[date];
     const noWorkoutData = !dayLogHasRealData(day, date) && Object.keys(day.entries || {}).length === 0 &&
       Object.keys(day.lists || {}).length === 0 && Object.keys(day.routineOverrides || {}).length === 0 &&
       Object.keys(day.classSessions || {}).length === 0 && !day.note && !day.finisherNote;
-    const untouched = !!expected && plan.primary === expected && !plan.levelup && !plan.levelupName &&
+    const untouched = !!plan.primary && !plan.levelup && !plan.levelupName &&
       !plan.primaryName && plan.isCommute !== true && noWorkoutData && Object.keys(plan).every(key => planKeys.has(key));
     const cleanPlan = {...plan};
     delete cleanPlan.v70Suggested;
     delete cleanPlan.v72Suggested;
     if (untouched) {
       delete day.plan;
-      if (day.dayId === (trackerDayForPlanPrimary(expected) || expected) && plan.setDayType) delete day.dayId;
+      if (day.dayId && day.dayId === trackerDayForPlanPrimary(plan.primary) && plan.setDayType) delete day.dayId;
     } else {
       day.plan = cleanPlan;
     }
@@ -1633,6 +1623,20 @@ function overviewPT(date, completedOnly = false) {
   const routine = routines[day] || routines[1];
   return completed ? {...routine,title:"Completed · " + routine.title} : {...routine,title:"Next PT session · " + routine.title};
 }
+function overviewLevelUpFor(date) {
+  const day = logs[date] || {};
+  const plan = day.plan || {};
+  const selected = plan.levelup || "";
+  if (!selected) return null;
+  if (selected.startsWith("lu-bank:")) {
+    const key = selected.slice("lu-bank:".length);
+    const exercise = bank[key];
+    return exercise?.name && !exercise.archived ? exercise.name : (plan.levelupName || null);
+  }
+  const selectedId = plan.levelupExerciseId;
+  const exercise = selectedId ? allExercises()[selectedId] : null;
+  return exercise?.name || plan.levelupName || planOptionLabel(selected, plan) || null;
+}
 function overviewActivitiesFor(date) {
   const dayLog = logs[date] || {};
   const run = planSlotFor(date);
@@ -1643,28 +1647,6 @@ function overviewActivitiesFor(date) {
   }).filter(session => session.cls);
   const marathonAudioSession = marathonAudioClassSessionFor(date);
   const cardioSessions = sessions.filter(session => session.id !== marathonAudioSession?.sourceId && session.id !== MARATHON_RUN_CLASS_ID && session.cls.id !== marathonAudioSession?.session?.classId && /cardio|walk|run|bike|cycle|ellip|swim|treadmill/i.test(`${session.name} ${session.cls.exercise||""} ${session.cls.title||""}`));
-  // At a Glance must be driven by explicit Plan selections, never by the
-  // day's Log designation or a saved routine/date-list snapshot. Those lists
-  // are editable logging templates and may contain optional finishers or stale
-  // items; their presence does not mean the activity was planned for this date.
-  const selectedLevelUp = dayLog.plan?.levelup || "";
-  let plannedLevelUp = null;
-  if (selectedLevelUp.startsWith("lu-bank:")) {
-    const key = selectedLevelUp.slice("lu-bank:".length);
-    const exercise = bank[key];
-    if (exercise?.name && !exercise.archived) {
-      plannedLevelUp = { id:dayLog.plan?.levelupExerciseId || key, name:exercise.name, cls:null };
-    }
-  } else if (selectedLevelUp) {
-    const selectedId = dayLog.plan?.levelupExerciseId;
-    const exercise = selectedId ? allExercises()[selectedId] : null;
-    plannedLevelUp = {
-      id:selectedId || selectedLevelUp,
-      name:exercise?.name || dayLog.plan?.levelupName || planOptionLabel(selectedLevelUp, dayLog.plan),
-      cls:null,
-    };
-  }
-  const plannedActivities = plannedLevelUp ? [plannedLevelUp] : [];
   const activities = [];
   const activityByName = new Map();
   const addActivity = (name, cls, detail = "", classToken = "") => {
@@ -1688,12 +1670,9 @@ function overviewActivitiesFor(date) {
     const classTokens = cls ? [classToken || classLabel(cls)] : [];
     activities.push({ name, classNames, classTokens, className:classNames.join(" | "), detail });
   };
-  plannedActivities.forEach(activity => addActivity(activity.name, activity.cls, "", activity.id));
   cardioSessions.forEach(session => addActivity(session.name, session.cls, "", session.id));
   if (run?.workout) {
     addActivity("Marathon walk/run", classFor(marathonAudioSession?.session?.classId), [run.workout.title, run.workout.detail].filter(Boolean).join(" · "), marathonAudioSession?.sourceId || MARATHON_RUN_CLASS_ID);
-  } else if (!activities.length && dayLog.plan?.primary) {
-    addActivity(planPrimaryLabel(dayLog.plan.primary, dayLog.plan), null);
   }
   return activities;
 }
@@ -1796,6 +1775,14 @@ function renderDayOverview() {
     });
     main.appendChild(cardio);
   }
+  const levelUp = overviewLevelUpFor(date);
+  if (levelUp) {
+    const card = el(`<section class="overview-card"><div class="overview-card-head"><div><h2>Level Up</h2></div></div></section>`);
+    const row = el(`<div class="overview-slot"><span class="overview-icon">✦</span><div><strong></strong></div></div>`);
+    row.querySelector("strong").textContent = levelUp;
+    card.appendChild(row);
+    main.appendChild(card);
+  }
 
   wrap.appendChild(grid);
   return wrap;
@@ -1831,7 +1818,8 @@ function renderWeekOverview() {
 
     const activityHolder = day.querySelector(".week-overview-activities");
     const activities = overviewActivitiesFor(date);
-    if (!activities.length) {
+    const levelUp = overviewLevelUpFor(date);
+    if (!activities.length && !levelUp) {
       const none = el(`<div class="week-overview-empty">—</div>`);
       activityHolder.appendChild(none);
     } else {
@@ -1844,6 +1832,11 @@ function renderWeekOverview() {
         else row.querySelector(".week-overview-detail").remove();
         activityHolder.appendChild(row);
       });
+      if (levelUp) {
+        const row = el(`<div class="week-overview-activity"><strong></strong><div class="week-overview-class">Level Up</div></div>`);
+        row.querySelector("strong").textContent = levelUp;
+        activityHolder.appendChild(row);
+      }
     }
 
     days.appendChild(day);

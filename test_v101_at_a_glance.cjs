@@ -1,0 +1,13 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const source = fs.readFileSync(path.join(__dirname, 'site/app.js'), 'utf8');
+const start = source.indexOf('function overviewActivitiesFor(date) {');
+const end = source.indexOf('\nfunction overviewWeekStart', start);
+assert(start >= 0 && end > start, 'At a Glance activity resolver exists');
+const resolver = source.slice(start, end);
+assert.doesNotMatch(resolver, /dayLog\.plan\.primary/, 'primary plan never becomes a cardio activity');
+assert.doesNotMatch(resolver, /dayLog\.dayId/, 'stale Log day selection never becomes a planned activity');
+assert.match(source, /function overviewLevelUpFor\(date\)/, 'Level Up is resolved separately');
+assert.match(source, /<h2>Level Up<\/h2>/, 'Level Up is displayed separately from Cardio');
+console.log('v101 At a Glance plan-source regression tests passed');

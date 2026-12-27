@@ -7,3 +7,4 @@
 - Updated the visible app version, JavaScript version constant, HTML asset cache-busting references, service-worker cache name and precache URLs, and package documentation to v98.
 
 Validation performed: JavaScript syntax checks and package consistency checks. Live Netlify/Blobs synchronization and multi-device behavior require deployment and were not run in this local package.
+- Fixed History, Progress, and Coach rendering when synced exercise collections are stored as keyed objects or wrapped collection records rather than arrays. Exercise collections are normalized before iteration, preserving valid definitions and preventing the `forEach is not a function` section failures.

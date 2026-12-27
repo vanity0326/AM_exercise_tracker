@@ -378,7 +378,7 @@ function inferBankDesignation(name, entry = {}) {
   const matches = new Set();
   const normalizedName = bankKey(name || "");
   const inspectList = (listKey, list) => {
-    if (!(list || []).some(ex => bankKey(ex.name || "") === normalizedName)) return;
+    if (!exerciseListItems(list).some(ex => bankKey(ex.name || "") === normalizedName)) return;
     const designation = canonicalDayDesignationId(listKey);
     if (designation) matches.add(designation);
   };
@@ -725,12 +725,24 @@ function dayLogHasRealData(dayLog, date) {
   return hasEntry || !!dayLog.note || !!dayLog.finisherNote || hasCompletedClass;
 }
 
+// Remote/local snapshots can contain exercise collections as arrays or keyed
+// objects. Normalize both shapes before iterating so one legacy record cannot
+// break History, Progress, Coach, or the rest of the application.
+function exerciseListItems(value) {
+  if (Array.isArray(value)) return value.filter(item => item && typeof item === "object");
+  if (!value || typeof value !== "object") return [];
+  if (Array.isArray(value.exercises)) return value.exercises.filter(item => item && typeof item === "object");
+  if (Array.isArray(value.items)) return value.items.filter(item => item && typeof item === "object");
+  if (Array.isArray(value.list)) return value.list.filter(item => item && typeof item === "object");
+  if (value.id) return [value];
+  return Object.values(value).filter(item => item && typeof item === "object" && item.id);
+}
 function allExercises() {
   const map = {};
-  Object.values(library).forEach((list) => (list || []).forEach((e) => (map[e.id] = e)));
-  Object.values(logs).forEach((dayLog) => {
-    Object.values(dayLog.lists || {}).forEach((list) => (list || []).forEach((e) => (map[e.id] = e)));
-    Object.entries(dayLog.completedExercises || {}).forEach(([id,e]) => { map[id] = e; });
+  Object.values(library || {}).forEach(list => exerciseListItems(list).forEach(e => { if (e?.id) map[e.id] = e; }));
+  Object.values(logs || {}).forEach(dayLog => {
+    Object.values(dayLog?.lists || {}).forEach(list => exerciseListItems(list).forEach(e => { if (e?.id) map[e.id] = e; }));
+    Object.entries(dayLog?.completedExercises || {}).forEach(([id,e]) => { if (e && typeof e === "object") map[id] = e; });
   });
   return map;
 }
@@ -1223,7 +1235,7 @@ function removeHolidayBlockDefaults() {
       }
     }
   });
-  Object.values(library || {}).flat().forEach(ex => {
+  Object.values(library || {}).flatMap(exerciseListItems).forEach(ex => {
     if (!retiredDayTypes[ex?.dayDesignation]) return;
     ex.dayDesignation = retiredDayTypes[ex.dayDesignation]; libraryChanged = true; changed = true;
   });
@@ -1283,7 +1295,8 @@ function runV77Migrations(localAuthoritative = false) {
 function bankExerciseForPlan(key) {
   const entry = bank[key];
   if (!entry) return null;
-  const existing = Object.values(library).flat().concat(...Object.values(logs).flatMap(day => Object.values(day.lists || {}).flat()))
+  const existing = Object.values(library || {}).flatMap(exerciseListItems)
+    .concat(...Object.values(logs || {}).flatMap(day => Object.values(day?.lists || {}).flatMap(exerciseListItems)))
     .find(ex => bankKey(ex.name || "") === key);
   return { ...(existing || {}), id:existing?.id || `bank_${key.replace(/[^a-z0-9]+/g,"_")}`, name:entry.name,
     type:entry.type || "other", trackType:entry.trackType || "weight", numSets:existing?.numSets || entry.targets?.length || entry.weights?.length || 3, weights:[...(entry.weights || [20,20,20])],
@@ -1297,7 +1310,7 @@ function preserveCompletedExerciseDetails(date) {
   [activeDayId, activeDayId ? finisherKey(activeDayId) : ""].filter(Boolean).forEach(key => {
     getExerciseList(date, key).forEach(ex => { if (ex?.id) exerciseMap[ex.id] = ex; });
   });
-  Object.values(dayLog.lists || {}).flat().forEach(ex => { if (ex?.id) exerciseMap[ex.id] = ex; });
+  Object.values(dayLog.lists || {}).flatMap(exerciseListItems).forEach(ex => { if (ex?.id) exerciseMap[ex.id] = ex; });
   dayLog.completedExercises ||= {};
   Object.entries(dayLog.entries || {}).forEach(([id, entry]) => {
     if (entryHasData(entry) && exerciseMap[id] && !dayLog.completedExercises[id]) {
@@ -2214,7 +2227,7 @@ function latestLoggedWeights(ex, beforeDate) {
     const candidates = Object.entries(day?.entries || {}).filter(([id, entry]) => {
       if (!Array.isArray(entry?.sets) || !entry.sets.some(set => set.weight != null && set.weight !== "" && Number.isFinite(Number(set.weight)))) return false;
       if (id === ex.id) return true;
-      const definition = day.completedExercises?.[id] || Object.values(day.lists || {}).flat().find(item => item.id === id) || exerciseMap[id];
+      const definition = day.completedExercises?.[id] || Object.values(day.lists || {}).flatMap(exerciseListItems).find(item => item.id === id) || exerciseMap[id];
       return !!wantedName && bankKey(definition?.name || "") === wantedName;
     });
     if (candidates.length) return candidates[candidates.length - 1][1].sets.map(set => set.weight);
@@ -3073,7 +3086,7 @@ function runOneTimeCleanupIfNeeded() {
 function renderStrengthProgress() {
   const card = el(`<section class="strength-progress-card"><h2>Strength</h2><p class="strength-progress-note">Strength gains from your logged workouts. Choose an exercise to focus the table.</p><label class="strength-filter-label" for="strength-progress-filter">Filter by exercise</label><select id="strength-progress-filter"><option value="">All exercises</option></select><div class="strength-table-wrap"></div></section>`);
   const definitions = {};
-  const addDefinitions = (items) => (items || []).forEach((exercise) => {
+  const addDefinitions = (items) => exerciseListItems(items).forEach((exercise) => {
     if (exercise?.id) definitions[exercise.id] = exercise;
   });
   Object.values(library || {}).forEach(addDefinitions);
@@ -3161,7 +3174,7 @@ function coachWeekStart(date) { return overviewWeekStart(date); }
 function loggedExerciseDefinition(date, exId) {
   const day = logs?.[date] || {};
   return day.completedExercises?.[exId] ||
-    Object.values(day.lists || {}).flat().find(ex => ex?.id === exId) ||
+    Object.values(day.lists || {}).flatMap(exerciseListItems).find(ex => ex?.id === exId) ||
     allExercises()[exId] || null;
 }
 function loggedExerciseDesignation(date, exId) {
@@ -3233,7 +3246,7 @@ function coachExerciseHistory(exId) {
 }
 function coachRecommendations() {
   const defs={};
-  Object.values(library||{}).forEach(list=>(list||[]).forEach(ex=>{if(ex?.id)defs[ex.id]=ex;}));
+  Object.values(library||{}).forEach(list=>exerciseListItems(list).forEach(ex=>{if(ex?.id)defs[ex.id]=ex;}));
   const result=[];
   Object.entries(defs).forEach(([id,ex])=>{
     if(ex.trackType && ex.trackType!=="weight") return;

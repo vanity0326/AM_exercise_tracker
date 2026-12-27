@@ -1,0 +1,10 @@
+Version 104 — synchronization conflict retry
+
+- Adds bounded backoff after Netlify Blobs conditional-write conflicts so concurrent tabs/devices have time to finish before the server re-reads and merges the latest snapshot.
+- Requires a returned ETag and an exact post-write ETag match before the server acknowledges a save as synchronized.
+- Advances the app and service-worker cache versions so clients request the updated sync code.
+- Keeps local-first storage and automatic retry behavior; no browser data or remote Blobs data is cleared.
+
+Validation performed locally: JavaScript syntax checks and the Version 104 sync retry, date-driven planning, saved-routine removal, At a Glance, daily message, holiday-schedule, and prior sync consistency regression tests passed.
+
+Deployment and live Netlify synchronization have not been tested from this build environment. A successful live save must be confirmed after deployment before treating sync as resolved.

@@ -147,13 +147,21 @@ export default async (req) => {
       };
       const writeOptions = current ? { onlyIfMatch: current.etag } : { onlyIfNew: true };
       const writeResult = await store.setJSON(KEY, toSave, writeOptions);
-      if (!writeResult.modified) continue;
+      if (!writeResult.modified) {
+        // Another tab/device won the conditional write. Give that writer time
+        // to finish before re-reading, merging its version, and retrying.
+        await new Promise(resolve => setTimeout(resolve, Math.min(50 * (attempt + 1), 400)));
+        continue;
+      }
 
       // Do not report success until a strongly consistent read confirms the
       // exact version written. This catches read-after-write and storage issues
       // instead of letting the browser label an unverified save as synced.
       const verified = await store.getWithMetadata(KEY, { type: "json", consistency: "strong" });
-      if (!verified || !verified.data || (writeResult.etag && verified.etag !== writeResult.etag)) {
+      if (!verified || !verified.data || !writeResult.etag || verified.etag !== writeResult.etag) {
+        // A concurrent writer may have replaced our version between the
+        // conditional write and verification. Re-read and merge on retry.
+        await new Promise(resolve => setTimeout(resolve, Math.min(50 * (attempt + 1), 400)));
         continue;
       }
       return new Response(JSON.stringify({ ...verified.data, syncVerified: true }), {

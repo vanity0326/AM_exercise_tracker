@@ -1,9 +1,0 @@
-Version 103 — complete Version 102 feature set plus verified synchronization
-
-- Carries forward the complete Version 102 feature set: date-driven planning, At a Glance corrections, generic saved-routine exercise removal, rotating daily encouragement, and historical data protections.
-- Removes the legacy holiday-block cleanup function and all call sites. No date cutoff or startup/sync/restore migration now rewrites dated plans.
-- Configures the shared Netlify Blobs store for strong consistency.
-- Uses strongly consistent GET and read-modify-write ETag reads.
-- Verifies the exact stored ETag after each successful write before reporting sync success.
-- Browser requires the server's syncVerified acknowledgement; unverified responses remain errors and are retried without clearing local data.
-- Updates app version, package version, service-worker cache, and asset cache-busting to 103.

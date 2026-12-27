@@ -1,4 +1,4 @@
-Version 100 — saved routine removal correction
+Version 100 — saved routine and At a Glance corrections
 
 - Fixed Routine Builder removal so the selected exercise is removed from the exact reusable routine key, without routing through Exercise Bank deletion or date-specific workout editing.
 - When an older, unstarted date has a stale date-specific copy of that same routine, removing an exercise from the reusable routine now removes it from those unstarted copies too. This prevents removed Basketball/Swim entries from continuing to appear in At a Glance for future, unstarted dates.
@@ -7,3 +7,17 @@ Version 100 — saved routine removal correction
 - Updated app version, asset cache-busting references, service-worker cache name, and documentation to v100.
 
 Validation: JavaScript syntax and targeted routine-removal regression tests passed. A live Netlify sync test was not available locally; retain the Version 98 backup and deploy only when ready.
+
+- Corrected At a Glance activity sourcing generally: it no longer treats the selected Log day, a saved routine, a date-specific list snapshot, or a default finisher list as proof that an exercise was planned. A planned exercise is shown only when it is explicitly selected in that date's Level Up field.
+- Keeps the Primary plan label separate from its Level Up exercise. A planned Cardio day with a blank Level Up selection now shows Cardio Day without inventing Swim, Basketball, or another exercise from a stored list.
+- Preserves independently recorded class sessions and marathon workout details; this change does not delete Exercise Bank entries or completed workout history.
+- Added generalized At a Glance regression checks for blank Level Up selections and explicit selections of different bank exercises.
+
+Additional validation: app JavaScript syntax, saved-routine removal tests, At a Glance source/behavior contract tests, and ZIP integrity checks passed. Live Netlify and multi-device behavior remain unverified until deployment.
+
+Sync reliability correction:
+- Failed remote reads/writes now retain local data and schedule automatic retry with capped backoff while the browser is online.
+- Reconnection triggers a fresh pull followed by a push of the merged current state; returning to a visible tab also retries pending sync.
+- The sync badge exposes the actual HTTP/server error in its title for diagnosis instead of hiding all failures behind a generic message.
+- Successful synchronization clears retry state. No local records are cleared by this change.
+- Validation: app and Netlify function syntax checks plus both Version 100 regression suites passed. Live Netlify deployment/store behavior remains unverified.

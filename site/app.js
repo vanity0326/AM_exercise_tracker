@@ -457,6 +457,26 @@ let pushChain = Promise.resolve(); // serialize writes so an older in-flight pus
 let forceRemoteReplace = false; // set only by an explicit full-backup restore
 let suppressPush = false; // true while applying a just-pulled remote copy, so we don't immediately push it back
 let remoteDataHydrated = false;
+let syncRetryTimer = null;
+let syncRetryDelay = 2000;
+let lastSyncError = "";
+function scheduleSyncRetry(kind) {
+  if (!navigator.onLine || syncRetryTimer) return;
+  const delay = syncRetryDelay;
+  syncRetryDelay = Math.min(syncRetryDelay * 2, 60000);
+  syncRetryTimer = setTimeout(() => {
+    syncRetryTimer = null;
+    if (!navigator.onLine) return;
+    if (kind === "pull" && !remoteDataHydrated) pullRemote(false);
+    else pushRemote();
+  }, delay);
+}
+function clearSyncRetry() {
+  if (syncRetryTimer) clearTimeout(syncRetryTimer);
+  syncRetryTimer = null;
+  syncRetryDelay = 2000;
+  lastSyncError = "";
+}
 
 async function pullRemote(isInitial) {
   try {
@@ -464,6 +484,7 @@ async function pullRemote(isInitial) {
     if (!res.ok) throw new Error("pull failed: " + res.status);
     const remote = await res.json();
     remoteDataHydrated = true;
+    clearSyncRetry();
     if (remote && (remote.library || remote.logs || remote.bank || remote.classes || remote.dayDesignations)) {
       // If this device wrote something locally more recently than the remote
       // copy was saved, trust the local copy and push it up instead of
@@ -591,7 +612,9 @@ async function pullRemote(isInitial) {
     }
   } catch (e) {
     runV77Migrations();
+    lastSyncError = `Unable to read shared data: ${e?.message || e}`;
     setSyncStatus(navigator.onLine ? "error" : "offline");
+    scheduleSyncRetry("pull");
     render();
   }
 }
@@ -623,12 +646,19 @@ function pushRemote() {
         if (res.status !== 503 || attempt === 2) break;
         await new Promise(resolve => setTimeout(resolve, 350 * (attempt + 1)));
       }
-      if (!res.ok) throw new Error("push failed: " + res.status);
+      if (!res.ok) {
+        let detail = "";
+        try { detail = (await res.clone().json())?.error || ""; } catch {}
+        throw new Error(`HTTP ${res.status}${detail ? ` — ${detail}` : ""}`);
+      }
       if (forceRemoteReplace) forceRemoteReplace = false;
+      clearSyncRetry();
       setSyncStatus("synced");
       return true;
     } catch (e) {
+      lastSyncError = `Unable to save shared data: ${e?.message || e}`;
       setSyncStatus(navigator.onLine ? "error" : "offline");
+      scheduleSyncRetry("push");
       return false;
     }
   };
@@ -954,6 +984,7 @@ function setSyncStatus(next) {
     const s = SYNC_LABELS[next];
     badge.textContent = s.text;
     badge.className = `sync-badge ${s.cls}`;
+    badge.title = next === "error" ? (lastSyncError || "The shared save failed. Local data is retained and automatic retry is scheduled.") : "";
   }
 }
 
@@ -1612,22 +1643,28 @@ function overviewActivitiesFor(date) {
   }).filter(session => session.cls);
   const marathonAudioSession = marathonAudioClassSessionFor(date);
   const cardioSessions = sessions.filter(session => session.id !== marathonAudioSession?.sourceId && session.id !== MARATHON_RUN_CLASS_ID && session.cls.id !== marathonAudioSession?.session?.classId && /cardio|walk|run|bike|cycle|ellip|swim|treadmill/i.test(`${session.name} ${session.cls.exercise||""} ${session.cls.title||""}`));
-  const cardioExercises = (dayLog.dayId === "cardio" ? getExerciseList(date, "cardio") : []).filter(ex => !(dayLog.plan?.primary === "pilates" && /pilates/i.test(ex.name || ""))).map(ex => {
-    const saved = dayLog.classSessions?.[ex.id] || {};
-    const savedClass = classFor(saved.classId);
-    const belongsToMarathon = savedClass && marathonAudioSession?.session?.classId === saved.classId;
-    return { id:ex.id, name:saved.exerciseName || ex.name || ex.id, cls:belongsToMarathon ? null : savedClass };
-  });
-  const planDayIds = { fullbody:"upper", mob:"mobility", "lu-core":"core", "lu-mob":"mobility", "lu-rest":"rest" };
-  const plannedDayId = dayLog.plan?.primary;
-  const finisherDayId = planDayIds[plannedDayId] || (DAYS.some(day => day.id === plannedDayId) ? plannedDayId : dayLog.dayId);
-  const finishers = DAYS.some(day => day.id === finisherDayId)
-    ? getExerciseList(date, finisherKey(finisherDayId)).map(ex => {
-        const saved = dayLog.classSessions?.[ex.id] || {};
-        return { id:ex.id, name:saved.exerciseName || ex.name || ex.id, cls:classFor(saved.classId) };
-      })
-    : [];
-  const plannedActivities = [...cardioExercises, ...finishers];
+  // At a Glance must be driven by explicit Plan selections, never by the
+  // day's Log designation or a saved routine/date-list snapshot. Those lists
+  // are editable logging templates and may contain optional finishers or stale
+  // items; their presence does not mean the activity was planned for this date.
+  const selectedLevelUp = dayLog.plan?.levelup || "";
+  let plannedLevelUp = null;
+  if (selectedLevelUp.startsWith("lu-bank:")) {
+    const key = selectedLevelUp.slice("lu-bank:".length);
+    const exercise = bank[key];
+    if (exercise?.name && !exercise.archived) {
+      plannedLevelUp = { id:dayLog.plan?.levelupExerciseId || key, name:exercise.name, cls:null };
+    }
+  } else if (selectedLevelUp) {
+    const selectedId = dayLog.plan?.levelupExerciseId;
+    const exercise = selectedId ? allExercises()[selectedId] : null;
+    plannedLevelUp = {
+      id:selectedId || selectedLevelUp,
+      name:exercise?.name || dayLog.plan?.levelupName || planOptionLabel(selectedLevelUp, dayLog.plan),
+      cls:null,
+    };
+  }
+  const plannedActivities = plannedLevelUp ? [plannedLevelUp] : [];
   const activities = [];
   const activityByName = new Map();
   const addActivity = (name, cls, detail = "", classToken = "") => {
@@ -4494,8 +4531,15 @@ window.addEventListener("storage", (event) => {
 
 // ---- Boot ----
 window.addEventListener("online", () => {
+  if (syncRetryTimer) { clearTimeout(syncRetryTimer); syncRetryTimer = null; }
+  syncRetryDelay = 2000;
   render();
-  pullRemote(false);
+  pullRemote(false).then(() => { if (remoteDataHydrated) pushRemote(); });
+});
+window.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && navigator.onLine && syncStatus !== "synced") {
+    if (remoteDataHydrated) pushRemote(); else pullRemote(false);
+  }
 });
 window.addEventListener("offline", () => {
   setSyncStatus("offline");

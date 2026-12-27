@@ -1,4 +1,4 @@
-# Total Transformation Tracker — Version 99
+# Total Transformation Tracker — Version 100
 
 Version 99 builds on Version 98 and hardens shared synchronization. The Netlify data function now uses Netlify Blobs ETags with conditional writes. If another device updates the shared record between read and write, the function rereads the latest record, recomputes the merge, and retries instead of blindly overwriting the concurrent update. The browser also retries bounded contention responses.
 
@@ -11,4 +11,7 @@ See `CHANGELOG_v100.txt`.
 Keep the existing Netlify site, environment variables, and `iron-log` Blobs store. Do not clear the store or create a new site. Before deploying, download and retain a separate full JSON backup from the current app. This package has not been deployed.
 
 
-Version 100 adds a saved-routine removal correction: removed exercises are cleared from stale, unstarted date-specific copies of the selected routine while completed workout history remains unchanged. See `CHANGELOG_v100.txt`.
+Version 100 corrects saved-routine removal and At a Glance activity sourcing. At a Glance now uses explicit per-date Level Up selections rather than inferring planned activities from Log day designations or saved routine/date-list contents. See `CHANGELOG_v100.txt`.
+
+### Sync recovery (Version 100 correction)
+Failed remote reads and writes retain local data and automatically retry while online, using a capped backoff. Reconnection performs a fresh pull and then pushes the merged current state. Returning to the visible tab also retries pending sync. Hover or focus the sync badge to see the latest failure detail. Live Netlify behavior still requires deployment testing.

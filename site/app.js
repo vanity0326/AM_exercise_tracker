@@ -1,5 +1,5 @@
 // ---------- Data ----------
-const APP_VERSION = "v99";
+const APP_VERSION = "v100";
 // Day "type" is now something you assign per date from the Log tab,
 // not a fixed weekly rotation. Every loggable day works identically — its
 // own exercise list, bank-integrated add/edit, circuits, and an optional
@@ -1612,7 +1612,9 @@ function overviewActivitiesFor(date) {
   }).filter(session => session.cls);
   const marathonAudioSession = marathonAudioClassSessionFor(date);
   const cardioSessions = sessions.filter(session => session.id !== marathonAudioSession?.sourceId && session.id !== MARATHON_RUN_CLASS_ID && session.cls.id !== marathonAudioSession?.session?.classId && /cardio|walk|run|bike|cycle|ellip|swim|treadmill/i.test(`${session.name} ${session.cls.exercise||""} ${session.cls.title||""}`));
-  const cardioExercises = (dayLog.dayId === "cardio" ? getExerciseList(date, "cardio") : []).filter(ex => !(dayLog.plan?.primary === "pilates" && /pilates/i.test(ex.name || ""))).map(ex => {
+  const hasPlannedCardio = dayLog.plan?.primary === "cardio";
+  const hasCompletedCardio = dayLog.dayId === "cardio" && dayLogHasRealData(dayLog, date);
+  const cardioExercises = ((hasPlannedCardio || hasCompletedCardio) ? getExerciseList(date, "cardio") : []).filter(ex => !(dayLog.plan?.primary === "pilates" && /pilates/i.test(ex.name || ""))).map(ex => {
     const saved = dayLog.classSessions?.[ex.id] || {};
     const savedClass = classFor(saved.classId);
     const belongsToMarathon = savedClass && marathonAudioSession?.session?.classId === saved.classId;
@@ -1620,7 +1622,7 @@ function overviewActivitiesFor(date) {
   });
   const planDayIds = { fullbody:"upper", mob:"mobility", "lu-core":"core", "lu-mob":"mobility", "lu-rest":"rest" };
   const plannedDayId = dayLog.plan?.primary;
-  const finisherDayId = planDayIds[plannedDayId] || (DAYS.some(day => day.id === plannedDayId) ? plannedDayId : dayLog.dayId);
+  const finisherDayId = planDayIds[plannedDayId] || (DAYS.some(day => day.id === plannedDayId) ? plannedDayId : null);
   const finishers = DAYS.some(day => day.id === finisherDayId)
     ? getExerciseList(date, finisherKey(finisherDayId)).map(ex => {
         const saved = dayLog.classSessions?.[ex.id] || {};

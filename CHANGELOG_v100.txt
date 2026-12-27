@@ -1,0 +1,14 @@
+# Version 100 — At a Glance accuracy and safer catalog synchronization
+
+- At a Glance no longer treats a stale/default Log day selection as a planned finisher activity. Finishers are shown only when the date has a corresponding planned activity.
+- Cardio exercise templates are no longer displayed as planned activities merely because the Log tab retains a Cardio selection. Cardio templates are included only for a planned Cardio day or a date with actual completed cardio data.
+- Server-side class catalog synchronization now merges definitions by stable class ID rather than replacing the complete catalog with a nonempty snapshot from one device.
+- Preserved Version 99 ETag conditional writes and bounded conflict retries.
+- Updated app version, asset cache-busting references, and service-worker cache name to v100.
+
+## Validation
+
+- JavaScript syntax checks passed for app.js, marathon.js, class-library.js, sw.js, and Netlify data.mjs.
+- ZIP integrity check passed.
+- Static regression checks confirmed that At a Glance no longer falls back to the stored Log day selection for finishers.
+- Live multi-device Netlify testing was not available in this build environment; deployment is not included.

@@ -1,14 +1,9 @@
-# Version 100 — At a Glance accuracy and safer catalog synchronization
+Version 100 — saved routine removal correction
 
-- At a Glance no longer treats a stale/default Log day selection as a planned finisher activity. Finishers are shown only when the date has a corresponding planned activity.
-- Cardio exercise templates are no longer displayed as planned activities merely because the Log tab retains a Cardio selection. Cardio templates are included only for a planned Cardio day or a date with actual completed cardio data.
-- Server-side class catalog synchronization now merges definitions by stable class ID rather than replacing the complete catalog with a nonempty snapshot from one device.
-- Preserved Version 99 ETag conditional writes and bounded conflict retries.
-- Updated app version, asset cache-busting references, and service-worker cache name to v100.
+- Fixed Routine Builder removal so the selected exercise is removed from the exact reusable routine key, without routing through Exercise Bank deletion or date-specific workout editing.
+- When an older, unstarted date has a stale date-specific copy of that same routine, removing an exercise from the reusable routine now removes it from those unstarted copies too. This prevents removed Basketball/Swim entries from continuing to appear in At a Glance for future, unstarted dates.
+- Completed workout dates are preserved unchanged; historical exercise details and workout records are not rewritten.
+- Superset cleanup remains intact when a removed exercise leaves only one member in a group.
+- Updated app version, asset cache-busting references, service-worker cache name, and documentation to v100.
 
-## Validation
-
-- JavaScript syntax checks passed for app.js, marathon.js, class-library.js, sw.js, and Netlify data.mjs.
-- ZIP integrity check passed.
-- Static regression checks confirmed that At a Glance no longer falls back to the stored Log day selection for finishers.
-- Live multi-device Netlify testing was not available in this build environment; deployment is not included.
+Validation: JavaScript syntax and targeted routine-removal regression tests passed. A live Netlify sync test was not available locally; retain the Version 98 backup and deploy only when ready.

@@ -1612,9 +1612,7 @@ function overviewActivitiesFor(date) {
   }).filter(session => session.cls);
   const marathonAudioSession = marathonAudioClassSessionFor(date);
   const cardioSessions = sessions.filter(session => session.id !== marathonAudioSession?.sourceId && session.id !== MARATHON_RUN_CLASS_ID && session.cls.id !== marathonAudioSession?.session?.classId && /cardio|walk|run|bike|cycle|ellip|swim|treadmill/i.test(`${session.name} ${session.cls.exercise||""} ${session.cls.title||""}`));
-  const hasPlannedCardio = dayLog.plan?.primary === "cardio";
-  const hasCompletedCardio = dayLog.dayId === "cardio" && dayLogHasRealData(dayLog, date);
-  const cardioExercises = ((hasPlannedCardio || hasCompletedCardio) ? getExerciseList(date, "cardio") : []).filter(ex => !(dayLog.plan?.primary === "pilates" && /pilates/i.test(ex.name || ""))).map(ex => {
+  const cardioExercises = (dayLog.dayId === "cardio" ? getExerciseList(date, "cardio") : []).filter(ex => !(dayLog.plan?.primary === "pilates" && /pilates/i.test(ex.name || ""))).map(ex => {
     const saved = dayLog.classSessions?.[ex.id] || {};
     const savedClass = classFor(saved.classId);
     const belongsToMarathon = savedClass && marathonAudioSession?.session?.classId === saved.classId;
@@ -1622,7 +1620,7 @@ function overviewActivitiesFor(date) {
   });
   const planDayIds = { fullbody:"upper", mob:"mobility", "lu-core":"core", "lu-mob":"mobility", "lu-rest":"rest" };
   const plannedDayId = dayLog.plan?.primary;
-  const finisherDayId = planDayIds[plannedDayId] || (DAYS.some(day => day.id === plannedDayId) ? plannedDayId : null);
+  const finisherDayId = planDayIds[plannedDayId] || (DAYS.some(day => day.id === plannedDayId) ? plannedDayId : dayLog.dayId);
   const finishers = DAYS.some(day => day.id === finisherDayId)
     ? getExerciseList(date, finisherKey(finisherDayId)).map(ex => {
         const saved = dayLog.classSessions?.[ex.id] || {};
@@ -2496,6 +2494,29 @@ function removeExerciseFromDay(dayId, exId, routineBuilder = false) {
     // frozen daily snapshot cannot divert the change away from the routine.
     library[dayId] = updated;
     saveLibrary(library, dayId);
+
+    // Remove the same exercise from unstarted, date-specific copies of this
+    // routine too. Older planner migrations can leave a future date with a
+    // routineOverrides snapshot; that snapshot otherwise keeps showing the
+    // removed exercise on At a Glance even though the reusable template changed.
+    // Completed workouts are deliberately untouched so their history remains exact.
+    let prunedUnstartedDates = false;
+    for (const [loggedDate, historicalDay] of Object.entries(logs || {})) {
+      if (!historicalDay || dayLogHasRealData(historicalDay, loggedDate)) continue;
+      const savedList = historicalDay.lists?.[dayId];
+      if (!Array.isArray(savedList) || !savedList.some(item => item?.id === exId)) continue;
+      historicalDay.lists[dayId] = savedList.filter(item => item?.id !== exId);
+      const groupIds = new Set(savedList.filter(item => item?.id === exId && item.groupId).map(item => item.groupId));
+      for (const groupId of groupIds) {
+        const remaining = historicalDay.lists[dayId].filter(item => item.groupId === groupId);
+        if (remaining.length === 1) {
+          const index = historicalDay.lists[dayId].findIndex(item => item.id === remaining[0].id);
+          historicalDay.lists[dayId][index] = { ...historicalDay.lists[dayId][index], groupId: undefined };
+        }
+      }
+      prunedUnstartedDates = true;
+    }
+    if (prunedUnstartedDates) saveLogs(logs);
     render();
     return;
   }

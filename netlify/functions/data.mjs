@@ -132,19 +132,11 @@ export default async (req) => {
         bank,
         bankUpdatedAt,
         bankResetVersion,
-        // Merge class definitions by stable ID instead of replacing the entire
-        // catalog with whichever device happened to save last. This preserves
-        // independent additions/edits made on another device.
         classes: replaceAll
           ? (Array.isArray(body.classes) ? body.classes : [])
-          : (() => {
-              const byId = new Map((Array.isArray(previous?.classes) ? previous.classes : [])
-                .filter(item => item && item.id).map(item => [String(item.id), item]));
-              (Array.isArray(body.classes) ? body.classes : []).forEach(item => {
-                if (item && item.id) byId.set(String(item.id), item);
-              });
-              return [...byId.values()];
-            })(),
+          : Array.isArray(body.classes) && body.classes.length
+            ? body.classes
+            : (previous?.classes || body.classes || []),
         marathon: replaceAll ? (body.marathon || null) : (body.marathon || previous?.marathon || null),
         dayDesignations: replaceAll
           ? (Array.isArray(body.dayDesignations) ? body.dayDesignations : [])

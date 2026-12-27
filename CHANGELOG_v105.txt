@@ -1,0 +1,9 @@
+Version 105 — shared synchronization failure correction
+
+- Fixed the data function crash caused by dereferencing an undefined setJSON result.
+- Conditional-write conflicts still retry; a strongly consistent read-back must match the exact payload before the function reports success.
+- Handles SDK/runtime responses without an etag by verifying the stored payload itself.
+- Unexpected storage exceptions are logged server-side and returned as HTTP 503 rather than an opaque HTTP 502.
+- Bumped app and service-worker cache versions so the updated app assets are loaded.
+
+No existing browser data or Netlify Blobs data is cleared or migrated.

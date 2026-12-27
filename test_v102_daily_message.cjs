@@ -1,7 +1,7 @@
 const fs = require('fs');
 const vm = require('vm');
 const source = fs.readFileSync(__dirname + '/site/app.js', 'utf8');
-if (!source.includes('const APP_VERSION = "v104";')) throw new Error('App version is not v102');
+if (!source.includes('const APP_VERSION = "v105";')) throw new Error('App version is not v105');
 const start = source.indexOf('function renderHeyYoureDoingThis(date) {');
 const end = source.indexOf('\nfunction renderDayOverview()', start);
 if (start < 0 || end < 0) throw new Error('Reminder renderer not found');

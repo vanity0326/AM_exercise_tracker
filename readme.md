@@ -33,3 +33,8 @@ Version 103 includes the complete Version 102 feature set and corrections. It re
 The shared `iron-log` Netlify Blobs store now uses strong consistency for reads, including the read used to obtain the ETag for conditional writes. After a successful conditional write, the function performs a strongly consistent read-back and only returns `syncVerified: true` when the stored ETag matches the write result. The browser accepts a sync as complete only when that verification flag is present; otherwise it retains the local data and enters retry/error handling.
 
 Live production behavior still requires deployment testing. Netlify Blobs strong consistency and conditional-write behavior are used according to the current Netlify API documentation.
+
+
+## Version 105 synchronization correction
+
+The `/api/data` function does not assume `setJSON()` always returns a result object. It verifies the exact saved payload with a strongly consistent read before acknowledging sync, retries conditional-write conflicts, and returns a logged HTTP 503 for unexpected storage failures. No existing Blobs data is cleared.

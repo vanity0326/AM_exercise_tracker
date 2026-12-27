@@ -36,6 +36,7 @@ function mergeDatedRecords(localRecords, remoteRecords) {
 }
 
 export default async (req) => {
+  try {
   // This dataset is read-modify-write shared state. Eventual reads can return an
   // older version for up to 60 seconds after an update, so use strong consistency.
   const store = getStore({ name: "iron-log", consistency: "strong" });
@@ -147,20 +148,25 @@ export default async (req) => {
       };
       const writeOptions = current ? { onlyIfMatch: current.etag } : { onlyIfNew: true };
       const writeResult = await store.setJSON(KEY, toSave, writeOptions);
-      if (!writeResult.modified) {
+      // Netlify Blobs normally returns { modified, etag }. Some deployed SDK /
+      // runtime combinations have returned undefined from setJSON, however.
+      // Do not dereference that result: the strongly-consistent read below is
+      // the authority for whether this exact payload reached shared storage.
+      if (writeResult?.modified === false) {
         // Another tab/device won the conditional write. Give that writer time
         // to finish before re-reading, merging its version, and retrying.
         await new Promise(resolve => setTimeout(resolve, Math.min(50 * (attempt + 1), 400)));
         continue;
       }
 
-      // Do not report success until a strongly consistent read confirms the
-      // exact version written. This catches read-after-write and storage issues
-      // instead of letting the browser label an unverified save as synced.
       const verified = await store.getWithMetadata(KEY, { type: "json", consistency: "strong" });
-      if (!verified || !verified.data || !writeResult.etag || verified.etag !== writeResult.etag) {
+      const payloadMatches = !!verified?.data && JSON.stringify(verified.data) === JSON.stringify(toSave);
+      const resultHasEtag = typeof writeResult?.etag === "string" && writeResult.etag.length > 0;
+      const etagMatches = !resultHasEtag || verified?.etag === writeResult.etag;
+      if (!payloadMatches || !etagMatches) {
         // A concurrent writer may have replaced our version between the
-        // conditional write and verification. Re-read and merge on retry.
+        // conditional write and verification, or the write may not have landed.
+        // Re-read, merge, and retry; never acknowledge an unverified save.
         await new Promise(resolve => setTimeout(resolve, Math.min(50 * (attempt + 1), 400)));
         continue;
       }
@@ -175,6 +181,15 @@ export default async (req) => {
   }
 
   return new Response("Method not allowed", { status: 405 });
+  } catch (error) {
+    // Keep the function from surfacing an opaque platform 502. The detailed
+    // exception remains in Netlify function logs; clients retain local data.
+    console.error("Shared tracker data operation failed", error);
+    return new Response(JSON.stringify({ error: "Shared data storage is temporarily unavailable." }), {
+      status: 503,
+      headers: { "Content-Type": "application/json", "Retry-After": "5" },
+    });
+  }
 };
 
 export const config = { path: "/api/data" };

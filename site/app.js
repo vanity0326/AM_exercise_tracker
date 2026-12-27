@@ -1,5 +1,5 @@
 // ---------- Data ----------
-const APP_VERSION = "v101";
+const APP_VERSION = "v103";
 // Day "type" is now something you assign per date from the Log tab,
 // not a fixed weekly rotation. Every loggable day works identically — its
 // own exercise list, bank-integrated add/edit, circuits, and an optional
@@ -519,11 +519,6 @@ async function pullRemote(isInitial) {
         localStorage.setItem(LS_BANK_UPDATED_AT, String(bankUpdatedAt));
         migrateWalkRunClassTitles();
         localStorage.setItem(LS_CLASSES, JSON.stringify(classes));
-        if (runV77Migrations()) {
-          localStorage.setItem(LS_LIB, JSON.stringify(library));
-          localStorage.setItem(LS_LOGS, JSON.stringify(logs));
-          localStorage.setItem(LS_BANK, JSON.stringify(bank));
-        }
         setSyncStatus("syncing");
         pushRemote();
         render();
@@ -558,7 +553,6 @@ async function pullRemote(isInitial) {
       dayDesignations = mergeDayDesignationLists(remote.dayDesignations, dayDesignations, false);
       refreshDayDefinitions();
       if (migrateRoutineTemplates()) repairRemoteWorkoutData = true;
-      if (runV77Migrations()) repairRemoteWorkoutData = true;
       if (!remoteHasClasses || (remoteClasses.length === 0 && localClassesBeforePull.length > 0)) {
         // An older backend or stale/empty remote payload must not wipe classes
         // already stored on this device. Preserve them and repair remote below.
@@ -603,7 +597,6 @@ async function pullRemote(isInitial) {
     } else if (isInitial || !Object.keys(bank).length) {
       // Seed only after confirming the remote store is empty. Seeding before this
       // point stamps local storage as newer and can overwrite data on a new device.
-      runV77Migrations();
       if (migrateWalkRunClassTitles()) localStorage.setItem(LS_CLASSES, JSON.stringify(classes));
       pushRemote();
       render();
@@ -611,7 +604,6 @@ async function pullRemote(isInitial) {
       setSyncStatus("synced");
     }
   } catch (e) {
-    runV77Migrations();
     lastSyncError = `Unable to read shared data: ${e?.message || e}`;
     setSyncStatus(navigator.onLine ? "error" : "offline");
     scheduleSyncRetry("pull");
@@ -651,8 +643,14 @@ function pushRemote() {
         try { detail = (await res.clone().json())?.error || ""; } catch {}
         throw new Error(`HTTP ${res.status}${detail ? ` — ${detail}` : ""}`);
       }
+      let acknowledgement = null;
+      try { acknowledgement = await res.json(); } catch {}
+      if (acknowledgement?.syncVerified !== true || !acknowledgement?.updatedAt) {
+        throw new Error("The server did not verify the saved version. Your changes remain saved on this device and will be retried.");
+      }
       if (forceRemoteReplace) forceRemoteReplace = false;
       clearSyncRetry();
+      lastSyncError = "";
       setSyncStatus("synced");
       return true;
     } catch (e) {
@@ -1194,133 +1192,6 @@ function planForDate(date) { return logs[date]?.plan || {}; }
 // Retire legacy date-stamped suggestions without maintaining a calendar map.
 // Plans are date-driven: an explicitly edited plan remains; an untouched
 // migration suggestion is removed regardless of weekday or calendar date.
-function removeHolidayBlockDefaults() {
-  const marker = "iron-log-v100-date-driven-plan-cleanup";
-  let changed = false, logsChanged = false, libraryChanged = false, bankChanged = false, designationsChanged = false;
-  const planKeys = new Set(["primary", "isCommute", "setDayType", "v70Suggested", "v72Suggested"]);
-  Object.entries(logs || {}).forEach(([date, day]) => {
-    const plan = day?.plan;
-    if (!plan || (!plan.v70Suggested && !plan.v72Suggested)) return;
-    const noWorkoutData = !dayLogHasRealData(day, date) && Object.keys(day.entries || {}).length === 0 &&
-      Object.keys(day.lists || {}).length === 0 && Object.keys(day.routineOverrides || {}).length === 0 &&
-      Object.keys(day.classSessions || {}).length === 0 && !day.note && !day.finisherNote;
-    const untouched = !!plan.primary && !plan.levelup && !plan.levelupName &&
-      !plan.primaryName && plan.isCommute !== true && noWorkoutData && Object.keys(plan).every(key => planKeys.has(key));
-    const cleanPlan = {...plan};
-    delete cleanPlan.v70Suggested;
-    delete cleanPlan.v72Suggested;
-    if (untouched) {
-      delete day.plan;
-      if (day.dayId && day.dayId === trackerDayForPlanPrimary(plan.primary) && plan.setDayType) delete day.dayId;
-    } else {
-      day.plan = cleanPlan;
-    }
-    logs[date] = day;
-    changed = true;
-    logsChanged = true;
-  });
-  Object.entries(logs || {}).forEach(([date, day]) => {
-    if (!Object.keys(day?.entries || {}).some(id => id.startsWith("v70-")) || !dayLogHasRealData(day, date)) return;
-    const before = Object.keys(day.completedExercises || {}).length;
-    preserveCompletedExerciseDetails(date);
-    if (Object.keys(day.completedExercises || {}).length !== before) { changed = true; logsChanged = true; }
-  });
-  for (const key of ["upper", "lower", "upper-b", "lower-b"]) {
-    const list = library[key];
-    if (!Array.isArray(list) || !list.some(ex => String(ex.id || "").startsWith("v70-"))) continue;
-    list.filter(ex => String(ex.id || "").startsWith("v70-")).forEach(ex => {
-      const id = bankKey(ex.name || "");
-      if (id && !bank[id]) {
-        bank[id] = {name:ex.name, type:ex.type || "other", trackType:ex.trackType || "weight",
-          weights:Array.isArray(ex.weights) ? [...ex.weights] : [], targets:Array.isArray(ex.targets) ? [...ex.targets] : null,
-          customUnit:ex.customUnit || null, archived:false, dayDesignation:""};
-        bankChanged = true;
-      }
-    });
-    library[key] = list.filter(ex => !String(ex.id || "").startsWith("v70-"));
-    libraryChanged = true;
-    changed = true;
-  }
-  const retiredDayTypes = {"upper-b":"upper", "lower-b":"lower"};
-  Object.entries(logs || {}).forEach(([date, day]) => {
-    if (!day) return;
-    const oldDayId = day.dayId;
-    if (retiredDayTypes[oldDayId]) { day.dayId = retiredDayTypes[oldDayId]; logsChanged = true; changed = true; }
-    if (retiredDayTypes[day.plan?.primary]) {
-      day.plan.primary = retiredDayTypes[day.plan.primary];
-      if (day.plan.primaryName === "Upper B" || day.plan.primaryName === "Lower B") delete day.plan.primaryName;
-      logsChanged = true; changed = true;
-    }
-    if (retiredDayTypes[day.plan?.primaryDayId]) { day.plan.primaryDayId = retiredDayTypes[day.plan.primaryDayId]; logsChanged = true; changed = true; }
-    for (const [oldId, nextId] of Object.entries(retiredDayTypes)) {
-      if (day.lists?.[oldId] && !day.lists[nextId]) {
-        day.lists[nextId] = day.lists[oldId];
-        if (day.routineOverrides?.[oldId]) { day.routineOverrides[nextId] = true; }
-        logsChanged = true; changed = true;
-      }
-      if (Array.isArray(day.planListKeys) && day.planListKeys.includes(oldId) && !day.planListKeys.includes(nextId)) {
-        day.planListKeys = day.planListKeys.map(key => key === oldId ? nextId : key);
-        logsChanged = true; changed = true;
-      }
-    }
-  });
-  Object.values(library || {}).flatMap(exerciseListItems).forEach(ex => {
-    if (!retiredDayTypes[ex?.dayDesignation]) return;
-    ex.dayDesignation = retiredDayTypes[ex.dayDesignation]; libraryChanged = true; changed = true;
-  });
-  Object.values(bank || {}).forEach(ex => {
-    if (!retiredDayTypes[ex?.dayDesignation]) return;
-    ex.dayDesignation = retiredDayTypes[ex.dayDesignation]; bankChanged = true; changed = true;
-  });
-  const withoutRetiredTypes = dayDesignations.filter(d => !retiredDayTypes[d.id]);
-  if (withoutRetiredTypes.length !== dayDesignations.length) {
-    dayDesignations = withoutRetiredTypes;
-    designationsChanged = true; changed = true;
-  }
-  if (designationsChanged) {
-    dayDesignations = normalizeDayDesignations(dayDesignations);
-    refreshDayDefinitions();
-    localStorage.setItem(LS_DAY_DESIGNATIONS, JSON.stringify(dayDesignations));
-  }
-  if (logsChanged) saveLogs(logs);
-  if (libraryChanged) saveLibrary(library);
-  if (bankChanged) saveBank(bank);
-  localStorage.setItem(marker, "complete");
-  return changed;
-}
-function clearPlansFromV77(localAuthoritative = false) {
-  const marker = "iron-log-v77-schedules-cleared-from-2026-11-27";
-  if (localStorage.getItem(marker) === "complete") return false;
-  let changed = false;
-  for (const [date, day] of Object.entries(logs || {})) {
-    if (date < "2026-11-27" || !day) continue;
-    const hasHistory = dayLogHasRealData(day, date);
-    if (hasHistory) preserveCompletedExerciseDetails(date);
-    if (day.plan) { delete day.plan; changed = true; }
-    for (const key of ["lists", "routineOverrides", "planListKeys"]) {
-      if (day[key] !== undefined) { delete day[key]; changed = true; }
-    }
-    if (day.classSessions) {
-      for (const [id, session] of Object.entries(day.classSessions)) {
-        if (!classSessionHasCompletion(id, session, day, date)) { delete day.classSessions[id]; changed = true; }
-      }
-      if (!Object.keys(day.classSessions).length) { delete day.classSessions; changed = true; }
-    }
-    if (!hasHistory) {
-      if (day.dayId !== undefined) { delete day.dayId; changed = true; }
-      if (day.entries && Object.keys(day.entries).length) { day.entries = {}; changed = true; }
-      if (day.completedExercises && Object.keys(day.completedExercises).length) { day.completedExercises = {}; changed = true; }
-    }
-  }
-  if (changed) saveLogs(logs);
-  if (remoteDataHydrated || localAuthoritative) localStorage.setItem(marker, "complete");
-  return changed;
-}
-function runV77Migrations(localAuthoritative = false) {
-  const holidayChanged = removeHolidayBlockDefaults();
-  const plansChanged = clearPlansFromV77(localAuthoritative);
-  return holidayChanged || plansChanged;
-}
 function bankExerciseForPlan(key) {
   const entry = bank[key];
   if (!entry) return null;
@@ -1711,15 +1582,49 @@ function renderHeyYoureDoingThis(date) {
     const iso = addDaysIso(weekStart, i);
     if (dayLogHasRealData(logs[iso], iso)) completed++;
   }
+  // A larger daily message library. Selection is derived only from the
+  // activity date, so refreshes and device changes show the same message
+  // for a given date while moving to another date changes the message.
   const messages = [
     "You are building strength, endurance, and habits that last.",
     "Every completed session is evidence that you're moving forward.",
     "Progress is built one deliberate workout at a time.",
-    "You don't need a perfect week. Keep making the next good choice."
+    "You don't need a perfect week. Keep making the next good choice.",
+    "Consistency is showing up again, even when the day isn't perfect.",
+    "Your effort today is an investment in the strength you'll have tomorrow.",
+    "Small steps count. They are how lasting change is made.",
+    "You are allowed to go at your own pace. Keep moving forward.",
+    "A lighter day can still be a strong choice.",
+    "Every time you follow through, you build trust in yourself.",
+    "Your progress is bigger than one number on a scale.",
+    "Strength grows through patience, practice, and repetition.",
+    "You have already done the hardest part: you began.",
+    "Make today about progress, not perfection.",
+    "Rest and recovery are part of becoming stronger.",
+    "You are creating a routine that supports the life you want.",
+    "One workout does not define you. Your continued effort does.",
+    "Celebrate what your body can do while you keep building what it can do next.",
+    "You don't have to do everything today. Just take the next step.",
+    "Showing up for yourself is always worthwhile.",
+    "Your future strength is built by the choices you make today.",
+    "A missed day is a pause, not a reset. Begin again when you're ready.",
+    "You are learning what works for you, and that is real progress.",
+    "Be proud of the work nobody else sees.",
+    "Keep the promise you made to yourself, one manageable step at a time.",
+    "Progress can be quiet. It still counts.",
+    "You are stronger than the version of you who was afraid to start.",
+    "Choose the effort that fits today, then give yourself credit for it.",
+    "Healthy habits are built through ordinary days like this one.",
+    "You are not behind. You are on your own path.",
+    "Keep going. The work you are doing is adding up."
   ];
-  const dayNumber = Number(date.slice(-2)) || 1;
+  // Rotate through the message library in calendar-date order. This is
+  // deterministic across devices, changes every day, and does not depend
+  // on refreshes, local storage, or a random number generator.
+  const activityDayNumber = Math.floor(Date.parse(`${date}T00:00:00Z`) / 86400000);
+  const messageIndex = ((activityDayNumber % messages.length) + messages.length) % messages.length;
   const card = el(`<section class="hey-doing-this"><div class="hey-kicker">A REMINDER</div><h2>HEY, YOU'RE DOING THIS! <span aria-hidden="true">✦</span></h2><p class="hey-message"></p><div class="hey-foot"><strong class="hey-count"></strong><span>logged training days this week</span></div></section>`);
-  card.querySelector('.hey-message').textContent = messages[(dayNumber - 1) % messages.length];
+  card.querySelector('.hey-message').textContent = messages[messageIndex];
   card.querySelector('.hey-count').textContent = String(completed);
   return card;
 }
@@ -2917,8 +2822,6 @@ function openBackupRestoreModal() {
     if (Array.isArray(parsed.dayDesignations)) { dayDesignations=normalizeDayDesignations(parsed.dayDesignations); refreshDayDefinitions(); }
     if (parsed.marathon) marathon={...structuredClone(DEFAULT_MARATHON),...parsed.marathon};
     if (parsed.coachData && typeof parsed.coachData === 'object') { coachData = parsed.coachData; coachSave(); }
-    localStorage.removeItem("iron-log-v77-schedules-cleared-from-2026-11-27");
-    runV77Migrations(true);
     localStorage.setItem(LS_LIB,JSON.stringify(library)); localStorage.setItem(LS_LIBRARY_UPDATED_AT,String(libraryUpdatedAt)); localStorage.setItem(LS_LIBRARY_KEY_UPDATED_AT,JSON.stringify(libraryKeyUpdatedAt)); localStorage.setItem(LS_LOGS,JSON.stringify(logs)); localStorage.setItem(LS_BANK,JSON.stringify(bank)); localStorage.setItem(LS_BANK_UPDATED_AT,String(bankUpdatedAt));
     localStorage.setItem(LS_CLASSES,JSON.stringify(classes)); localStorage.setItem(LS_DAY_DESIGNATIONS,JSON.stringify(dayDesignations)); localStorage.setItem(LS_MARATHON,JSON.stringify(marathon));
     state.selectedDate = todayISO(); state.selectedDayId = null; state.editScope = "routine"; state.tab = "overview";
@@ -4551,7 +4454,6 @@ if (navigator.onLine) {
   pullRemote(true).then(() => runOneTimeCleanupIfNeeded());
 } else {
   setSyncStatus("offline");
-  runV77Migrations();
   runOneTimeCleanupIfNeeded();
   render();
 }

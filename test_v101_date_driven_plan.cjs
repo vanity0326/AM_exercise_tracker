@@ -4,7 +4,7 @@ const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, 'site/app.js'), 'utf8');
 
 assert.doesNotMatch(source, /V70_HOLIDAY_ASSIGNMENTS/, 'no fixed calendar-to-workout assignment table remains');
-assert.match(source, /iron-log-v100-date-driven-plan-cleanup/, 'one-time cleanup removes legacy date suggestions without a date map');
+assert.doesNotMatch(source, /removeHolidayBlockDefaults|iron-log-v100-date-driven-plan-cleanup/, 'no legacy holiday/date cleanup runs in the current app');
 assert.match(source, /function planForDate\(date\) \{ return logs\[date\]\?\.plan \|\| \{\}; \}/, 'planner reads a plan by exact date');
 assert.match(source, /const date = addDaysIso\(start,i\).*plan = planForDate\(date\)/, 'weekly plan resolves each weekday from its own date');
 

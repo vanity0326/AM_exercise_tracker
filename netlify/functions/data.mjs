@@ -36,10 +36,12 @@ function mergeDatedRecords(localRecords, remoteRecords) {
 }
 
 export default async (req) => {
-  const store = getStore("iron-log");
+  // This dataset is read-modify-write shared state. Eventual reads can return an
+  // older version for up to 60 seconds after an update, so use strong consistency.
+  const store = getStore({ name: "iron-log", consistency: "strong" });
 
   if (req.method === "GET") {
-    const data = await store.get(KEY, { type: "json" });
+    const data = await store.get(KEY, { type: "json", consistency: "strong" });
     return new Response(JSON.stringify(data || null), {
       headers: { "Content-Type": "application/json" },
     });
@@ -59,7 +61,7 @@ export default async (req) => {
     // If another device writes first, re-read its latest snapshot, merge again,
     // and retry rather than allowing a stale read-modify-write to win.
     for (let attempt = 0; attempt < 8; attempt++) {
-      const current = await store.getWithMetadata(KEY, { type: "json" });
+      const current = await store.getWithMetadata(KEY, { type: "json", consistency: "strong" });
       const previous = current?.data || null;
       const replaceAll = body.replaceAll === true;
       const previousLibrary = previous?.library || {};
@@ -146,8 +148,16 @@ export default async (req) => {
       const writeOptions = current ? { onlyIfMatch: current.etag } : { onlyIfNew: true };
       const writeResult = await store.setJSON(KEY, toSave, writeOptions);
       if (!writeResult.modified) continue;
-      return new Response(JSON.stringify(toSave), {
-        headers: { "Content-Type": "application/json" },
+
+      // Do not report success until a strongly consistent read confirms the
+      // exact version written. This catches read-after-write and storage issues
+      // instead of letting the browser label an unverified save as synced.
+      const verified = await store.getWithMetadata(KEY, { type: "json", consistency: "strong" });
+      if (!verified || !verified.data || (writeResult.etag && verified.etag !== writeResult.etag)) {
+        continue;
+      }
+      return new Response(JSON.stringify({ ...verified.data, syncVerified: true }), {
+        headers: { "Content-Type": "application/json", "ETag": verified.etag },
       });
     }
     return new Response(JSON.stringify({ error: "Concurrent updates prevented this save. Please retry." }), {

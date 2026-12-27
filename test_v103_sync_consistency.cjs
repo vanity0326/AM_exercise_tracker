@@ -1,0 +1,14 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const fn = fs.readFileSync(path.join(__dirname, 'netlify/functions/data.mjs'), 'utf8');
+const app = fs.readFileSync(path.join(__dirname, 'site/app.js'), 'utf8');
+assert.match(fn, /getStore\(\{\s*name:\s*["']iron-log["'],\s*consistency:\s*["']strong["']\s*\}\)/, 'shared store opts into strong consistency');
+assert.match(fn, /store\.get\(KEY,\s*\{\s*type:\s*["']json["'],\s*consistency:\s*["']strong["']\s*\}\)/, 'GET uses strong consistency');
+assert.match(fn, /getWithMetadata\(KEY,\s*\{\s*type:\s*["']json["'],\s*consistency:\s*["']strong["']\s*\}\)/, 'ETag read and post-write verification use strong consistency');
+assert.match(fn, /verified\.etag\s*!==\s*writeResult\.etag/, 'server verifies the exact ETag written');
+assert.match(fn, /syncVerified:\s*true/, 'server explicitly marks verified writes');
+assert.match(app, /acknowledgement\?\.syncVerified\s*!==\s*true/, 'browser refuses to mark unverified response synced');
+assert.match(app, /scheduleSyncRetry\("push"\)/, 'failed/unverified writes are retried');
+assert.doesNotMatch(app, /removeHolidayBlockDefaults|iron-log-v100-date-driven-plan-cleanup/, 'legacy holiday cleanup is absent');
+console.log('Version 103 strong-consistency and verified-sync regression tests passed');

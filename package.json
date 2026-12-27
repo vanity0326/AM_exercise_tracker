@@ -3,5 +3,6 @@
   "private": true,
   "dependencies": {
     "@netlify/blobs": "^8.1.0"
-  }
+  },
+  "version": "103.0.0"
 }

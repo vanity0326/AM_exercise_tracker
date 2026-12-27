@@ -1,9 +1,11 @@
-# Total Transformation Tracker — Version 98
+# Total Transformation Tracker — Version 99
 
-This is the Version 98 project package. The visible app version, JavaScript APP_VERSION, HTML asset query strings, and service-worker cache name are all v98.
+Version 99 builds on Version 98 and hardens shared synchronization. The Netlify data function now uses Netlify Blobs ETags with conditional writes. If another device updates the shared record between read and write, the function rereads the latest record, recomputes the merge, and retries instead of blindly overwriting the concurrent update. The browser also retries bounded contention responses.
 
-Version 98 corrects cross-device data synchronization: routine archive/delete/restore markers are retained as marker objects by the server; workout records for the same date are merged instead of replacing one another wholesale; and Coach records are included in the shared sync payload and saved after Coach edits. Local records are preserved when remote snapshots are incomplete.
+Existing Version 98 merge protections remain in place: routine archive/delete/restore markers, same-date workout record merges, Coach data synchronization, incomplete-snapshot preservation, and History/Progress/Coach collection normalization.
 
-The package has passed local JavaScript syntax and version-consistency checks. Live Netlify Blobs synchronization and multi-device behavior have not been tested because that requires deployment.
+## Release notes
+See `CHANGELOG_v99.txt`.
 
-Additional Version 98 correction: History, Progress, and Coach now normalize exercise collections before iterating, so valid array, keyed-object, and wrapped collection shapes from older or synchronized data do not crash section rendering.
+## Deployment caution
+Keep the existing Netlify site, environment variables, and `iron-log` Blobs store. Do not clear the store or create a new site. Before deploying, download and retain a separate full JSON backup from the current app. This package has not been deployed.

@@ -1,5 +1,5 @@
 // ---------- Data ----------
-const APP_VERSION = "v98";
+const APP_VERSION = "v99";
 // Day "type" is now something you assign per date from the Log tab,
 // not a fixed weekly rotation. Every loggable day works identically — its
 // own exercise list, bank-integrated add/edit, circuits, and an optional
@@ -609,12 +609,20 @@ function pushRemote() {
   // as the final cloud copy.
   const write = async () => {
     try {
-      const res = await fetch(REMOTE_ENDPOINT, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ library, librarySnapshotVersion:79, libraryUpdatedAt, libraryKeyUpdatedAt, logs, bank, bankUpdatedAt, marathon, classes, dayDesignations,
-          coachData, replaceAll: forceRemoteReplace }),
-      });
+      let res;
+      const payload = JSON.stringify({ library, librarySnapshotVersion:79, libraryUpdatedAt, libraryKeyUpdatedAt, logs, bank, bankUpdatedAt, marathon, classes, dayDesignations,
+        coachData, replaceAll: forceRemoteReplace });
+      // The server retries ETag conflicts internally. A 503 means its bounded
+      // conflict retries were exhausted; retry the same merged-safe payload.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        res = await fetch(REMOTE_ENDPOINT, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: payload,
+        });
+        if (res.status !== 503 || attempt === 2) break;
+        await new Promise(resolve => setTimeout(resolve, 350 * (attempt + 1)));
+      }
       if (!res.ok) throw new Error("push failed: " + res.status);
       if (forceRemoteReplace) forceRemoteReplace = false;
       setSyncStatus("synced");

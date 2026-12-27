@@ -55,92 +55,104 @@ export default async (req) => {
         headers: { "Content-Type": "application/json" },
       });
     }
-    const previous = await store.get(KEY, { type: "json" });
-    const replaceAll = body.replaceAll === true;
-    const previousLibrary = previous?.library || {};
-    const incomingLibrary = body.library || {};
-    const previousLibraryVersion = Number(previous?.librarySnapshotVersion || 0);
-    const incomingLibraryVersion = Number(body.librarySnapshotVersion || 0);
-    const previousLibraryUpdatedAt = Number(previous?.libraryUpdatedAt || 0);
-    const incomingLibraryUpdatedAt = Number(body.libraryUpdatedAt || 0);
-    const previousLibraryKeyUpdatedAt = previous?.libraryKeyUpdatedAt || {};
-    const incomingLibraryKeyUpdatedAt = body.libraryKeyUpdatedAt || {};
-    let library = {};
-    const libraryKeyUpdatedAt = {};
-    if (replaceAll) {
-      library = { ...incomingLibrary };
-      Object.assign(libraryKeyUpdatedAt, incomingLibraryKeyUpdatedAt);
-    } else {
-      const keys = new Set([...Object.keys(previousLibrary), ...Object.keys(incomingLibrary)]);
-      for (const key of keys) {
-        const oldValue = previousLibrary[key];
-        const newValue = incomingLibrary[key];
-        const oldPresent = Object.prototype.hasOwnProperty.call(previousLibrary, key);
-        const newPresent = Object.prototype.hasOwnProperty.call(incomingLibrary, key);
-        const oldHasItems = Array.isArray(oldValue) && oldValue.length > 0;
-        const newHasItems = Array.isArray(newValue) && newValue.length > 0;
-        const oldRevision = Number(previousLibraryKeyUpdatedAt[key]) || (oldPresent ? previousLibraryUpdatedAt : 0);
-        // Explicit marker objects (archived/deleted/restored) are first-class
-        // values. Empty legacy arrays remain non-authoritative without a key revision.
-        const newRevision = Number(incomingLibraryKeyUpdatedAt[key]) || ((newHasItems || (newPresent && !Array.isArray(newValue))) ? incomingLibraryUpdatedAt : 0);
-        const staleLegacyClient = previousLibraryVersion >= 79 && incomingLibraryVersion < 79;
-        const takeIncoming = !staleLegacyClient && (newRevision > oldRevision || (newRevision === oldRevision && incomingLibraryVersion >= 79 && newPresent));
-        if (takeIncoming) {
-          if (newPresent) library[key] = newValue;
-          if (newRevision) libraryKeyUpdatedAt[key] = newRevision;
-        } else {
-          if (oldPresent) library[key] = oldValue;
-          if (oldRevision) libraryKeyUpdatedAt[key] = oldRevision;
+    // Optimistic concurrency control: every merge is based on a specific ETag.
+    // If another device writes first, re-read its latest snapshot, merge again,
+    // and retry rather than allowing a stale read-modify-write to win.
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const current = await store.getWithMetadata(KEY, { type: "json" });
+      const previous = current?.data || null;
+      const replaceAll = body.replaceAll === true;
+      const previousLibrary = previous?.library || {};
+      const incomingLibrary = body.library || {};
+      const previousLibraryVersion = Number(previous?.librarySnapshotVersion || 0);
+      const incomingLibraryVersion = Number(body.librarySnapshotVersion || 0);
+      const previousLibraryUpdatedAt = Number(previous?.libraryUpdatedAt || 0);
+      const incomingLibraryUpdatedAt = Number(body.libraryUpdatedAt || 0);
+      const previousLibraryKeyUpdatedAt = previous?.libraryKeyUpdatedAt || {};
+      const incomingLibraryKeyUpdatedAt = body.libraryKeyUpdatedAt || {};
+      let library = {};
+      const libraryKeyUpdatedAt = {};
+      if (replaceAll) {
+        library = { ...incomingLibrary };
+        Object.assign(libraryKeyUpdatedAt, incomingLibraryKeyUpdatedAt);
+      } else {
+        const keys = new Set([...Object.keys(previousLibrary), ...Object.keys(incomingLibrary)]);
+        for (const key of keys) {
+          const oldValue = previousLibrary[key];
+          const newValue = incomingLibrary[key];
+          const oldPresent = Object.prototype.hasOwnProperty.call(previousLibrary, key);
+          const newPresent = Object.prototype.hasOwnProperty.call(incomingLibrary, key);
+          const oldHasItems = Array.isArray(oldValue) && oldValue.length > 0;
+          const newHasItems = Array.isArray(newValue) && newValue.length > 0;
+          const oldRevision = Number(previousLibraryKeyUpdatedAt[key]) || (oldPresent ? previousLibraryUpdatedAt : 0);
+          // Explicit marker objects (archived/deleted/restored) are first-class
+          // values. Empty legacy arrays remain non-authoritative without a key revision.
+          const newRevision = Number(incomingLibraryKeyUpdatedAt[key]) || ((newHasItems || (newPresent && !Array.isArray(newValue))) ? incomingLibraryUpdatedAt : 0);
+          const staleLegacyClient = previousLibraryVersion >= 79 && incomingLibraryVersion < 79;
+          const takeIncoming = !staleLegacyClient && (newRevision > oldRevision || (newRevision === oldRevision && incomingLibraryVersion >= 79 && newPresent));
+          if (takeIncoming) {
+            if (newPresent) library[key] = newValue;
+            if (newRevision) libraryKeyUpdatedAt[key] = newRevision;
+          } else {
+            if (oldPresent) library[key] = oldValue;
+            if (oldRevision) libraryKeyUpdatedAt[key] = oldRevision;
+          }
         }
       }
+      const librarySnapshotVersion = Math.max(previousLibraryVersion, incomingLibraryVersion);
+      const libraryUpdatedAt = Math.max(previousLibraryUpdatedAt, incomingLibraryUpdatedAt);
+      const previousBankResetVersion = Number(previous?.bankResetVersion || 0);
+      const incomingBankResetVersion = Number(body.bankResetVersion || 0);
+      const bankResetVersion = Math.max(previousBankResetVersion, incomingBankResetVersion);
+      const previousBankUpdatedAt = Number(previous?.bankUpdatedAt || 0);
+      const incomingBankUpdatedAt = Number(body.bankUpdatedAt || 0);
+      let bank;
+      if (replaceAll || (incomingBankUpdatedAt > 0 && incomingBankUpdatedAt >= previousBankUpdatedAt)) {
+        bank = { ...(body.bank || {}) };
+      } else if (previousBankUpdatedAt > 0) {
+        // An older app or stale device cannot restore a deleted bank entry.
+        bank = { ...(previous?.bank || {}) };
+      } else if (incomingBankResetVersion >= 65) {
+        bank = { ...(body.bank || {}) };
+      } else if (previousBankResetVersion >= 65) {
+        bank = { ...(previous?.bank || {}) };
+      } else {
+        bank = { ...(previous?.bank || {}), ...(body.bank || {}) };
+      }
+      const bankUpdatedAt = Math.max(previousBankUpdatedAt, incomingBankUpdatedAt);
+      const toSave = {
+        library,
+        librarySnapshotVersion,
+        libraryUpdatedAt,
+        libraryKeyUpdatedAt,
+        // Merge by date during ordinary sync so a partial cache cannot wipe
+        // history. An explicit backup restore replaces the full dated dataset.
+        logs: replaceAll ? (body.logs || {}) : mergeDatedRecords(previous?.logs, body.logs),
+        coachData: replaceAll ? (body.coachData || {}) : mergeRecord(previous?.coachData || {}, body.coachData || {}),
+        bank,
+        bankUpdatedAt,
+        bankResetVersion,
+        classes: replaceAll
+          ? (Array.isArray(body.classes) ? body.classes : [])
+          : Array.isArray(body.classes) && body.classes.length
+            ? body.classes
+            : (previous?.classes || body.classes || []),
+        marathon: replaceAll ? (body.marathon || null) : (body.marathon || previous?.marathon || null),
+        dayDesignations: replaceAll
+          ? (Array.isArray(body.dayDesignations) ? body.dayDesignations : [])
+          : Array.isArray(body.dayDesignations) ? body.dayDesignations : (previous?.dayDesignations || []),
+        updatedAt: new Date().toISOString(),
+      };
+      const writeOptions = current ? { onlyIfMatch: current.etag } : { onlyIfNew: true };
+      const writeResult = await store.setJSON(KEY, toSave, writeOptions);
+      if (!writeResult.modified) continue;
+      return new Response(JSON.stringify(toSave), {
+        headers: { "Content-Type": "application/json" },
+      });
     }
-    const librarySnapshotVersion = Math.max(previousLibraryVersion, incomingLibraryVersion);
-    const libraryUpdatedAt = Math.max(previousLibraryUpdatedAt, incomingLibraryUpdatedAt);
-    const previousBankResetVersion = Number(previous?.bankResetVersion || 0);
-    const incomingBankResetVersion = Number(body.bankResetVersion || 0);
-    const bankResetVersion = Math.max(previousBankResetVersion, incomingBankResetVersion);
-    const previousBankUpdatedAt = Number(previous?.bankUpdatedAt || 0);
-    const incomingBankUpdatedAt = Number(body.bankUpdatedAt || 0);
-    let bank;
-    if (replaceAll || (incomingBankUpdatedAt > 0 && incomingBankUpdatedAt >= previousBankUpdatedAt)) {
-      bank = { ...(body.bank || {}) };
-    } else if (previousBankUpdatedAt > 0) {
-      // An older app or stale device cannot restore a deleted bank entry.
-      bank = { ...(previous?.bank || {}) };
-    } else if (incomingBankResetVersion >= 65) {
-      bank = { ...(body.bank || {}) };
-    } else if (previousBankResetVersion >= 65) {
-      bank = { ...(previous?.bank || {}) };
-    } else {
-      bank = { ...(previous?.bank || {}), ...(body.bank || {}) };
-    }
-    const bankUpdatedAt = Math.max(previousBankUpdatedAt, incomingBankUpdatedAt);
-    const toSave = {
-      library,
-      librarySnapshotVersion,
-      libraryUpdatedAt,
-      libraryKeyUpdatedAt,
-      // Merge by date during ordinary sync so a partial cache cannot wipe
-      // history. An explicit backup restore replaces the full dated dataset.
-      logs: replaceAll ? (body.logs || {}) : mergeDatedRecords(previous?.logs, body.logs),
-      coachData: replaceAll ? (body.coachData || {}) : mergeRecord(previous?.coachData || {}, body.coachData || {}),
-      bank,
-      bankUpdatedAt,
-      bankResetVersion,
-      classes: replaceAll
-        ? (Array.isArray(body.classes) ? body.classes : [])
-        : Array.isArray(body.classes) && body.classes.length
-          ? body.classes
-          : (previous?.classes || body.classes || []),
-      marathon: replaceAll ? (body.marathon || null) : (body.marathon || previous?.marathon || null),
-      dayDesignations: replaceAll
-        ? (Array.isArray(body.dayDesignations) ? body.dayDesignations : [])
-        : Array.isArray(body.dayDesignations) ? body.dayDesignations : (previous?.dayDesignations || []),
-      updatedAt: new Date().toISOString(),
-    };
-    await store.setJSON(KEY, toSave);
-    return new Response(JSON.stringify(toSave), {
-      headers: { "Content-Type": "application/json" },
+    return new Response(JSON.stringify({ error: "Concurrent updates prevented this save. Please retry." }), {
+      status: 503,
+      headers: { "Content-Type": "application/json", "Retry-After": "1" },
     });
   }
 

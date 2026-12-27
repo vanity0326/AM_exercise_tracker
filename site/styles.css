@@ -1243,3 +1243,6 @@ select {
 .hist-apple-details { border-left: 3px solid var(--accent, #4d8b78); }
 .history-health-import { margin-bottom: 14px; }
 .history-health-import input[type="file"] { display: block; width: 100%; margin-top: 7px; }
+
+/* Version 108 Apple Activity history */
+.apple-rings{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0 10px}.apple-ring-item{display:flex;align-items:center;flex-direction:column;gap:6px;text-align:center;min-width:0}.apple-ring-visual{width:82px;height:82px;border-radius:50%;display:grid;place-items:center;padding:9px}.apple-ring-center{width:100%;height:100%;border-radius:50%;display:grid;place-items:center;background:var(--bg-card);font-weight:800;font-size:15px;color:var(--text)}.apple-ring-item strong{font-size:14px}.apple-ring-item span{font-size:11px;color:var(--text-dim);line-height:1.35}.apple-activity-card>label{max-width:220px}@media(max-width:520px){.apple-rings{gap:5px}.apple-ring-visual{width:68px;height:68px;padding:8px}.apple-ring-item span{font-size:10px}}

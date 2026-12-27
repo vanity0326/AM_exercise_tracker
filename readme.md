@@ -1,40 +1,42 @@
-# Total Transformation Tracker — Version 103
+# Toni's Total Training Tracker — Version 108
 
-Version 99 builds on Version 98 and hardens shared synchronization. The Netlify data function now uses Netlify Blobs ETags with conditional writes. If another device updates the shared record between read and write, the function rereads the latest record, recomputes the merge, and retries instead of blindly overwriting the concurrent update. The browser also retries bounded contention responses.
+Version 108 adds a primary Apple Health JSON import path, historical Apple Activity rings in Progress, and imported daily activity context for coaching.
 
-Existing Version 98 merge protections remain in place: routine archive/delete/restore markers, same-date workout record merges, Coach data synchronization, incomplete-snapshot preservation, and History/Progress/Coach collection normalization.
+## Apple Health JSON import
 
-## Release notes
-See `CHANGELOG_v103.txt`.
+Open **History → Import Apple Health JSON**, choose the JSON produced by the standalone Apple Health Extractor, review the validation summary, then select **Import validated JSON**.
 
-## Deployment caution
-Keep the existing Netlify site, environment variables, and `iron-log` Blobs store. Do not clear the store or create a new site. Before deploying, download and retain a separate full JSON backup from the current app. This package has not been deployed.
+The standalone extractor's documented export is `AppleHealth_Import_PENDING.json`, with `schemaVersion: 2`, a `daily` array, a `workouts` array, and optional `warnings`.
 
+Each `daily` record contains all-day `activeCalories` and `steps`, plus `activitySummary` when Apple's actual ActivitySummary exists. The importer reads the exact ActivitySummary fields `moveCalories`, `moveGoalCalories`, `exerciseMinutes`, `exerciseGoalMinutes`, `standHours`, and `standGoalHours`. It keeps the all-day Active Energy sample total separate from the ActivitySummary Move ring value. If ActivitySummary is missing, ring completion remains unavailable rather than being estimated.
 
-Version 103 corrects saved-routine removal and At a Glance activity sourcing. At a Glance now uses explicit per-date Level Up selections rather than inferring planned activities from Log day designations or saved routine/date-list contents. See `CHANGELOG_v103.txt`.
+Each workout uses the extractor's stable `id`, `date`, `category`, `minutes`, `distance`, `distanceUnit`, `activeCalories`, `source`, `avgHR`, `maxHR`, and `zones` fields. The importer preserves workout IDs and uses them to update records on corrected exports. Swimming records are linked to those same IDs so repeated imports do not create another swim.
 
-### Sync recovery (Version 103 correction)
-Failed remote reads and writes retain local data and automatically retry while online, using a capped backoff. Reconnection performs a fresh pull and then pushes the merged current state. Returning to the visible tab also retries pending sync. Hover or focus the sync badge to see the latest failure detail. Live Netlify behavior still requires deployment testing.
+The import validates the JSON before changing tracker data. It updates matching daily dates and workout IDs, does not replace manual Daily Log entries, and does not add all-day Active Calories to workout-only Exercise calories. Daily totals and ring values are kept in the coach data store. Missing ring data remains unavailable, not zero. The extractor's optional automatic API sync is not required for this workflow; manual JSON import is the primary transfer method.
+## Apple Activity Progress
 
-### Version 103 date-driven planning correction
+The Progress tab includes historical Move, Exercise, and Stand rings, using actual imported values and goals when supplied. It also shows a rolling seven-day summary. A missing goal is displayed as unavailable rather than estimating ring completion.
 
-The Weekly Plan is date-driven: each Monday–Sunday card reads and writes the plan for its own ISO date. No fixed calendar-to-workout assignment table is used to schedule days. Legacy holiday-block cleanup and date-cutoff migrations are not run; saved date-specific plans and completed workout history remain untouched. At a Glance separates the date's Primary plan, selected Level Up activity, and actual cardio/class activity; a Core/Lower/Upper/Rest Primary is never mislabeled as Cardio.
+## Coaching
 
-### Daily reminder messages (Version 103)
-The “HEY, YOU’RE DOING THIS!” card now has 31 encouraging messages. The selected message is based on the activity date, so it does not change on refresh and remains consistent across devices for the same date. Viewing another date selects that date’s message.
+Cardio Coach includes daily Active Calories, Exercise minutes, and steps as activity context. These metrics are not treated as recovery scores and are not added again as workout duration.
 
+## Preserved behavior
 
-Version 103 final correction: the legacy V77 holiday-block cleanup and its hard-coded November 27, 2026 cutoff have been removed from startup, sync, offline, and restore paths. Saved date plans are no longer erased or altered by a calendar cutoff.
+Existing routines, workout history, strength progression, Pilates, adaptive cardio coaching, manual records, and local-first sync remain. Hydration remains in its separate application. The existing XML Apple Health import is retained as a separate option.
 
+## Deployment
 
-## Version 103 — verified synchronization
-Version 103 includes the complete Version 102 feature set and corrections. It removes the remaining legacy holiday-block cleanup function and every invocation path, so startup, offline recovery, remote pulls, backup restore, and rendering no longer run that calendar-specific migration. Existing saved date plans and completed workout records are left intact.
+This package has not been deployed. Keep the existing Netlify Blobs store and environment configuration. Do not clear browser data or reset the remote store. Deploy only with the user's separate authorization.
 
-The shared `iron-log` Netlify Blobs store now uses strong consistency for reads, including the read used to obtain the ETag for conditional writes. After a successful conditional write, the function performs a strongly consistent read-back and only returns `syncVerified: true` when the stored ETag matches the write result. The browser accepts a sync as complete only when that verification flag is present; otherwise it retains the local data and enters retry/error handling.
+## Tests
 
-Live production behavior still requires deployment testing. Netlify Blobs strong consistency and conditional-write behavior are used according to the current Netlify API documentation.
+Run from this folder:
 
-
-## Version 105 synchronization correction
-
-The `/api/data` function does not assume `setJSON()` always returns a result object. It verifies the exact saved payload with a strongly consistent read before acknowledging sync, retries conditional-write conflicts, and returns a logged HTTP 503 for unexpected storage failures. No existing Blobs data is cleared.
+```bash
+node --check site/app.js
+node test_v108_apple_health_json.cjs
+node test_v107_adaptive_cardio.cjs
+node test_v106_features.cjs
+node test_v106_coaching_progression.cjs
+```

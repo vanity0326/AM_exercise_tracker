@@ -1,0 +1,13 @@
+VERSION 108 — APPLE HEALTH JSON INTEGRATION
+
+- Added a dedicated Apple Health JSON import control in History. JSON is the primary transfer path from the standalone extractor; the existing XML import remains available and unchanged.
+- Added pre-import validation and a summary of recognized daily records and workouts. Unsupported JSON shapes are rejected without changing tracker records.
+- Imports daily Active Calories (Move), steps, Exercise minutes, Stand hours, and ring goals when supplied by the JSON. Daily activity is stored separately from manual Daily Log entries and workout-only Exercise calories.
+- Added Apple Activity rings and historical date selection in Progress, plus a rolling seven-day activity summary.
+- Added imported daily activity context to Cardio Coach and cross-modality training context. Activity rings are not treated as recovery scores or an instruction to exercise more.
+- Imports individual workouts by stable ID; reimports update matching workout IDs and dates rather than duplicating them. Swimming records imported from Apple Health are linked to those IDs and not duplicated.
+- Partial corrected exports update fields they contain while retaining previously imported fields omitted from the correction. Manual swim entries and unrelated tracker records are preserved.
+- Implemented a targeted adapter for the standalone extractor’s documented `schemaVersion: 2` JSON: `daily` and `workouts` arrays, including nested `activitySummary` ring values and goals.
+- Existing routines, strength progression, Pilates, adaptive cardio coaching, History, Review, and local-first sync are retained.
+- No deployment or remote data reset performed.
+
